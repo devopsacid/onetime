@@ -4,7 +4,7 @@
 # Base images are pinned by digest (index digests, so they work on amd64 and arm64). Update them on purpose.
 
 # Stage 1: build. Debian (glibc) because pnpm installs the workerd binary for the test tooling.
-FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS build
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
 ARG ONETIME_ORIGIN
 ARG ONETIME_OPERATOR_NAME
 ARG ONETIME_OPERATOR_CONTACT
@@ -19,7 +19,7 @@ COPY . .
 RUN pnpm build:selfhost
 
 # Stage 2: runtime. Only the three folders the server needs.
-FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 ONETIME_DB=/data/onetime.db
 WORKDIR /app
 COPY --from=build /src/dist-selfhost ./dist-selfhost
