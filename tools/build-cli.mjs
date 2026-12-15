@@ -16,7 +16,7 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22",
-  banner: { js: "#!/usr/bin/env node\n// onetime CLI - MIT License, Copyright (c) 2026 Michal Maxian. https://onetimepass.pages.dev" },
+  banner: { js: "#!/usr/bin/env node\n// onetime CLI - MIT License, Copyright (c) 2026 Michal Maxian. https://onetimepass.pages.dev\n// Short-link word list: BIP39 English, MIT License (https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki), 24 of its words replaced." },
   define: {
     __VERSION__: JSON.stringify(version),
     ...(site.profile === "selfhost" ? { __DEFAULT_SERVER__: JSON.stringify(site.origin) } : {}),

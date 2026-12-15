@@ -10,7 +10,9 @@ import {
   type CharsetName,
 } from "../src/web/generate";
 import { kindFor } from "../src/shared/usage";
-import { buildLink, parseFragment, type SecretLink } from "../src/web/link";
+import { toWords } from "../src/web/code-words";
+import { buildLink, buildShortLink, parseFragment, type SecretLink } from "../src/web/link";
+import { deriveFromCode, generateCode, parseCodeInput, type CodeInput } from "../src/web/short-code";
 import {
   DEFAULT_TTL_SECONDS,
   ID_PATTERN,
@@ -22,6 +24,7 @@ import {
   MAX_SECRET_BYTES,
   MAX_TTL_SECONDS,
   MIN_TTL_SECONDS,
+  SHORT_MAX_TTL_SECONDS,
 } from "../src/shared/limits";
 
 export const DEFAULT_SERVER = "https://onetimepass.pages.dev";
@@ -159,9 +162,81 @@ export function parseLinkInput(input: string, defaultOrigin: string, explicitSer
   return { origin, ...parsed };
 }
 
+/** What `get` and `status` were given: a normal link, a short code (with the server it names), or a problem to report. */
+export type OpenInput = { link: ParsedLink } | { short: { origin: string; code: string } } | { error: string } | "invalid";
+
+/** The message for a code that cannot be read; nothing of the input is echoed. */
+function codeProblem(error: Exclude<CodeInput, { code: string }>["error"], position?: number): string {
+  switch (error) {
+    case "word":
+      return `Word ${position} is not in the word list.`;
+    case "check":
+      return "These words do not fit together; check them for typos.";
+    case "count":
+      return "A code made of words has 6 words.";
+    case "length":
+      return "A code has 12 characters (xxxx-xxxx-xxxx) or 6 words.";
+    default:
+      return "This code has a character that cannot be in a code.";
+  }
+}
+
+/**
+ * Like parseLinkInput, and also reads short links and codes: `https://host/#s.<code>`, `host/#s.<code>` (https is assumed), `#s.<code>`,
+ * `s.<code>` and a bare code in either spelling (the server is then `defaultOrigin`). A code that cannot be read is reported with a
+ * message that never contains the input. Makes no request; the word list loads only for the word spelling.
+ */
+export async function parseOpenInput(input: string, defaultOrigin: string, explicitServer?: string): Promise<OpenInput> {
+  let text = input.trim();
+  if (text === "") return "invalid";
+  // A host name followed by /#... is a link without its scheme.
+  if (!text.includes("://") && /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?\/#/.test(text)) text = `https://${text}`;
+  let origin = defaultOrigin;
+  let fragment: string;
+  const hasScheme = text.includes("://");
+  if (hasScheme) {
+    let url: URL;
+    try {
+      url = new URL(text);
+    } catch {
+      return "invalid";
+    }
+    if (!isAllowedOrigin(url)) return "invalid";
+    if (url.protocol === "http:" && url.origin !== explicitServer) {
+      throw new UsageError("A link to a local http server is only accepted when --server or ONETIME_SERVER names that same server.");
+    }
+    origin = url.origin;
+    fragment = url.hash;
+  } else {
+    fragment = text;
+  }
+  const bare = fragment.replace(/^#/, "");
+  if (/^s\./i.test(bare)) {
+    let spelling: string;
+    try {
+      spelling = decodeURIComponent(bare.slice(2));
+    } catch {
+      return { error: codeProblem("character") };
+    }
+    const parsed = await parseCodeInput(spelling);
+    return "code" in parsed ? { short: { origin, code: parsed.code } } : { error: codeProblem(parsed.error, "position" in parsed ? parsed.position : undefined) };
+  }
+  const parsed = parseFragment(fragment);
+  if (parsed !== null && parsed !== "invalid") return { link: { origin, ...parsed } };
+  if (hasScheme) return "invalid";
+  // Not a link: a bare code, in either spelling. Only word problems are specific; anything else is just a damaged link.
+  const code = await parseCodeInput(text);
+  if ("code" in code) return { short: { origin, code: code.code } };
+  if (code.error === "word" || code.error === "check" || code.error === "count") return { error: codeProblem(code.error, "position" in code ? code.position : undefined) };
+  return "invalid";
+}
+
 // ---------- argument parsing ----------
 
 export type GenType = "password" | "hex" | "base64url" | "uuid";
+
+/** Which spelling of the code a short link carries: 12 characters or 6 words. */
+export type ShortSpelling = "chars" | "words";
 
 /** How send and gen get a passphrase: typed twice at the prompt, or the first line of a file. */
 interface PassphraseSource {
@@ -172,7 +247,7 @@ interface PassphraseSource {
 export type Command =
   | { kind: "help"; topic?: string }
   | { kind: "version" }
-  | ({ kind: "send"; ttl: number; ttlExplicit?: true; server?: string; file?: string; name?: string } & PassphraseSource)
+  | ({ kind: "send"; ttl: number; ttlExplicit?: true; server?: string; file?: string; name?: string; short?: ShortSpelling } & PassphraseSource)
   | ({
       kind: "gen";
       type: GenType;
@@ -183,6 +258,7 @@ export type Command =
       printOnly: boolean;
       ttl: number;
       server?: string;
+      short?: ShortSpelling;
     } & PassphraseSource)
   | { kind: "get"; link?: string; server?: string; passphraseFile?: string; output?: string }
   | { kind: "status"; link?: string; server?: string };
@@ -196,6 +272,8 @@ const OPTIONS: Record<string, Record<string, OptionSpec>> = {
     "passphrase-file": { value: true },
     file: { value: true },
     name: { value: true },
+    short: { value: false },
+    words: { value: false },
   },
   gen: {
     type: { value: true },
@@ -208,6 +286,8 @@ const OPTIONS: Record<string, Record<string, OptionSpec>> = {
     server: { value: true },
     passphrase: { value: false },
     "passphrase-file": { value: true },
+    short: { value: false },
+    words: { value: false },
   },
   get: { server: { value: true }, "passphrase-file": { value: true }, output: { value: true } },
   status: { server: { value: true } },
@@ -286,6 +366,15 @@ export function parseArgs(argv: string[]): Command {
   }
 
   const server = values.get("server");
+  const short: ShortSpelling | undefined = flags.has("words") ? "words" : flags.has("short") ? "chars" : undefined;
+  if (short !== undefined) {
+    if (values.has("file")) throw new UsageError("Short links are for text only.");
+    if (name === "gen" && flags.has("print-only")) throw new UsageError("--short and --words do not apply to --print-only (no link is made).");
+    if (values.has("ttl") && parseTtl(values.get("ttl")!) > SHORT_MAX_TTL_SECONDS) {
+      throw new UsageError("--ttl for a short link is at most 1d (short links last 1 day at most).");
+    }
+  }
+  const withShort = <T extends object>(command: T) => (short === undefined ? command : { ...command, short });
   const withServer = <T extends object>(command: T) => (server === undefined ? command : { ...command, server });
   const ttl = values.has("ttl") ? parseTtl(values.get("ttl")!) : DEFAULT_TTL_SECONDS;
   if (flags.has("passphrase") && values.has("passphrase-file")) {
@@ -303,13 +392,13 @@ export function parseArgs(argv: string[]): Command {
       if (positional.length > 0) throw new UsageError(SEND_ARG_ERROR);
       if (values.has("name") && !values.has("file")) throw new UsageError("--name only applies with --file.");
       return withPassphrase(
-        withServer({
+        withServer(withShort({
           kind: "send" as const,
           ttl,
           ...(values.has("ttl") ? { ttlExplicit: true as const } : {}),
           ...(values.has("file") ? { file: values.get("file")! } : {}),
           ...(values.has("name") ? { name: values.get("name")! } : {}),
-        }),
+        })),
       );
     case "gen": {
       if (positional.length > 0) throw new UsageError("gen takes no arguments. Run onetime gen --help.");
@@ -338,7 +427,7 @@ export function parseArgs(argv: string[]): Command {
       if (flags.has("print-only") && (flags.has("passphrase") || passphraseFile !== undefined)) {
         throw new UsageError("--passphrase and --passphrase-file do not apply to --print-only (no link is made).");
       }
-      return withPassphrase(withServer({
+      return withPassphrase(withServer(withShort({
         kind: "gen" as const,
         type,
         ...(length === undefined ? {} : { length }),
@@ -347,11 +436,14 @@ export function parseArgs(argv: string[]): Command {
         show: flags.has("show"),
         printOnly: flags.has("print-only"),
         ttl,
-      }));
+      })));
     }
     default: {
-      if (positional.length > 1) throw new UsageError(`${name} takes one link. Run onetime ${name} --help.`);
-      const link = positional[0];
+      // Words of a code may arrive as separate arguments, at least three (`get okay episode pen ...`); links never do.
+      if (positional.length > 1 && (positional.length < 3 || !positional.every((word) => /^[^/#:.]+$/.test(word)))) {
+        throw new UsageError(`${name} takes one link. Run onetime ${name} --help.`);
+      }
+      const link = positional.length > 1 ? positional.join(" ") : positional[0];
       const base = { kind: name as "get" | "status", ...(link === undefined ? {} : { link }) };
       if (name !== "get") return withServer(base);
       const output = values.get("output");
@@ -376,18 +468,21 @@ function helpMain(writers: boolean, files: boolean): string {
   return `onetime - share a secret through a link that works once
 
 Usage:
-  onetime send [--ttl 1h|1d|7d|SECONDS]${writers ? " [--passphrase | --passphrase-file PATH]" : ""} [--server URL]${files ? "\n  onetime send --file PATH|- [--name NAME] [--ttl 1h|1d]" : ""}
+  onetime send [--ttl 1h|1d|7d|SECONDS]${writers ? " [--passphrase | --passphrase-file PATH]" : ""} [--server URL]${files ? "\n  onetime send --file PATH|- [--name NAME] [--ttl 1h|1d]" : ""}${writers ? "\n  onetime send --short|--words [--ttl 1h|1d] [--passphrase-file PATH]" : ""}
   onetime gen  [--type password|hex|base64url|uuid] [--length N] [--no-symbols]
                [--no-lookalikes] [--ttl ...] [--show] [--print-only]${writers ? "\n               [--passphrase | --passphrase-file PATH]" : ""} [--server URL]
-  onetime get  [LINK | -] [-o PATH] [--passphrase-file PATH] [--server URL]
-  onetime status [LINK | -] [--server URL]
+  onetime get  [LINK | CODE | -] [-o PATH] [--passphrase-file PATH] [--server URL]
+  onetime status [LINK | CODE | -] [--server URL]
   onetime --help | --version
 
 Commands:
   send     Encrypt a secret (from stdin, or typed at a hidden prompt) and print the link.
   gen      Generate a secret and print a link to it. The secret itself is not shown.
-  get      Open a link, print the secret (or save a file with -o), and use the link up.
-  status   Say whether a link is still waiting, without using it up.
+  get      Open a link or a short code, print the secret (or save a file with -o), and use it up.
+  status   Say whether a link or code is still waiting, without using it up.
+
+Short links (--short, --words): a 12-character code (k7mq-x2fp-9dtw) or 6 words that can be written
+by hand or said aloud; weaker than a normal link, text only, at most 1 day.
 
 The secret is encrypted on this machine; the server only stores ciphertext and
 never sees the secret or the key (the part of the link after #).
@@ -417,7 +512,7 @@ arguments end up in shell history and the process list.
 Prints only the link on stdout; hints go to stderr.
 --ttl   how long an unopened link lasts: 1h, 1d (default), 7d, or seconds (60 to 604800);
        at most 1d while the service is nearly full
-${files ? FILE_SEND_HELP : ""}${writers ? PASSPHRASE_SEND_HELP : ""}`;
+${files ? FILE_SEND_HELP : ""}${writers ? PASSPHRASE_SEND_HELP + SHORT_HELP : ""}`;
     case "gen":
       return `onetime gen - generate a secret and share it in one step
 
@@ -432,16 +527,20 @@ Usage: onetime gen [options]
   --show            also print the secret to stderr, labelled
   --print-only      print the secret to stdout; no link, no server contact
   --server URL
-${writers ? PASSPHRASE_GEN_HELP : ""}
+${writers ? PASSPHRASE_GEN_HELP + SHORT_GEN_HELP : ""}
 Prints only the link on stdout. The secret is not printed unless you ask.
 `;
     case "get":
-      return `onetime get - open a link and print the secret
+      return `onetime get - open a link or a short code and print the secret
 
-Usage: onetime get [LINK | -] [-o PATH] [--passphrase-file PATH] [--server URL]
+Usage: onetime get [LINK | CODE | -] [-o PATH] [--passphrase-file PATH] [--server URL]
 
 LINK is the full link or just ID.KEY (the server then comes from --server or
-ONETIME_SERVER). With - or no argument the link is read from stdin or typed at a
+ONETIME_SERVER). A short link (https://<host>/#s.k7mq-x2fp-9dtw, also without https://, or #s.<code>)
+or a bare CODE (12 characters, or 6 words, also as separate arguments: onetime get okay episode pen ...)
+works the same; a bare code uses the server from --server or ONETIME_SERVER. A code that does not match
+any secret is reported without using anything up; a code with a typo in a word is caught before any request.
+Short links need version 0.6.0 or newer. With - or no argument the link is read from stdin or typed at a
 hidden prompt, which keeps it out of your shell history.
 
 A link that needs a passphrase (it looks like https://<host>/#2p.<id>.<key>) asks for it
@@ -463,9 +562,9 @@ Exit codes: 0 ok, 1 gone, 2 usage error (including a missing passphrase, an exis
             4 decryption failed (also: wrong passphrase), 5 network or server error.
 `;
     default:
-      return `onetime status - check a link without using it up
+      return `onetime status - check a link or short code without using it up
 
-Usage: onetime status [LINK | -] [--server URL]
+Usage: onetime status [LINK | CODE | -] [--server URL]
 
 Exit 0 if the secret is still waiting, 1 if it is gone (opened or expired).
 `;
@@ -488,6 +587,18 @@ Passphrase (optional):
   --passphrase-file PATH   first line of PATH (at most 4096 bytes, UTF-8), for scripts
 The passphrase has 8 to 256 characters. Send it to the recipient by another channel than the link:
 a wrong passphrase destroys the secret, and there is one try.
+`;
+
+const SHORT_HELP = `
+Short links (text only):
+  --short   a 12-character code, shown in the link as https://<host>/#s.k7mq-x2fp-9dtw
+  --words   the same code as 6 words in the link (implies --short)
+The code is the key: it can be written by hand or said aloud, and opened on the site's home page or with
+onetime get. It is weaker than a normal link (60 bits instead of 256) and lasts at most 1 day, so --ttl is 1h or 1d.
+Add a passphrase for anything that matters. Needs a server with short links (PUT); the hosted service has them.
+`;
+
+const SHORT_GEN_HELP = `  --short           make a short link (12-character code) instead of a normal link; --words: 6 words
 `;
 
 const PASSPHRASE_GEN_HELP = `  --passphrase      protect the link with a passphrase typed twice at a hidden prompt
@@ -595,7 +706,7 @@ async function readSecretInput(io: Io): Promise<string> {
 
 async function readLinkInput(io: Io, link: string | undefined): Promise<{ text: string; fromArg: boolean }> {
   if (link !== undefined && link !== "-") return { text: link, fromArg: true };
-  if (io.stdin.isTTY) return { text: await io.promptHidden("Link (input hidden): "), fromArg: false };
+  if (io.stdin.isTTY) return { text: await io.promptHidden("Link or code (input hidden): "), fromArg: false };
   return { text: await readStdinText(io), fromArg: false };
 }
 
@@ -713,6 +824,50 @@ async function createLink(io: Io, text: string, ttl: number, server: string, pas
   return buildLink(server, { id, key: encrypted.key, format: encrypted.format, passphrase: encrypted.passphrase, file: false });
 }
 
+const NO_SHORT = "This server does not offer short links yet.";
+
+/** PUTs a short secret under its derived id: "stored", or "taken" (412). */
+async function putShort(io: Io, id: string, blob: Uint8Array<ArrayBuffer>, ttl: number, server: string, passphrase: boolean): Promise<"stored" | "taken"> {
+  const response = await request(io, `${server}/api/secrets/${id}?ttl=${ttl}&kind=${kindFor({ file: false, passphrase })}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" },
+    body: blob,
+  });
+  if (response.status === 412) return "taken";
+  if (response.status === 405) throw new ExitError(EXIT.network, NO_SHORT);
+  if (!response.ok) throw await serverError(response);
+  let echoed: unknown;
+  try {
+    echoed = ((await readJson(response)) as { id?: unknown }).id;
+  } catch {
+    throw new ExitError(EXIT.network, "The server's answer was not understood.");
+  }
+  if (echoed !== id) throw new ExitError(EXIT.network, "The server returned an invalid secret id.");
+  return "stored";
+}
+
+/** A short link: the code is drawn here, the id and key come from it (slow step), and a taken code is replaced once. */
+async function createShortLink(io: Io, text: string, ttl: number, server: string, spelling: ShortSpelling, passphrase?: string): Promise<string> {
+  if (!writersOn(io)) throw new UsageError("Short links are not available yet.");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const code = generateCode();
+    const iterations = io.pbkdf2Iterations === undefined ? {} : { pbkdf2Iterations: io.pbkdf2Iterations };
+    const derived = await deriveFromCode(code, iterations);
+    let encrypted;
+    try {
+      encrypted = await codecFor(io).encryptSecret(text, passphrase, { linkKey: derived.key });
+    } catch (error) {
+      if (error instanceof SecretTooLargeError) throw new UsageError(`The secret is too large (limit ${MAX_SECRET_BYTES} bytes).`);
+      throw error;
+    }
+    const id = encrypted.passphrase ? derived.idPassphrase : derived.id;
+    if ((await putShort(io, id, encrypted.blob, ttl, server, encrypted.passphrase)) === "stored") {
+      return spelling === "chars" ? buildShortLink(server, code) : `${server}/#s.${(await toWords(code)).join("-")}`;
+    }
+  }
+  throw new ExitError(EXIT.network, "The server refused two codes in a row. Try again.");
+}
+
 /**
  * The server's file limits from GET /api/limits. Anything that is not a valid answer (404 or 405 from an older server,
  * a redirect, an error, HTML, nonsense, a reply above 1 KiB, no connection) gives the hosted limits: the upload that
@@ -761,6 +916,27 @@ async function readFileInput(io: Io, path: string, nameOverride: string | undefi
   return { name: safeFileName(nameOverride ?? (path === "-" ? "" : path)), bytes };
 }
 
+const NO_MATCH = "No secret matches this code. Check it for typos; if it is right, it was already opened or has expired.";
+
+/**
+ * The slow step and the lookup for a short code: both ids (without and with a passphrase) are asked with GET, which never uses
+ * anything up; exactly one must exist. Returns the link-like value of that variant. Nothing is used up here.
+ */
+async function resolveShort(io: Io, origin: string, code: string): Promise<ParsedLink> {
+  io.stderr.write("Looking up the code...\n");
+  const derived = await deriveFromCode(code, io.pbkdf2Iterations === undefined ? {} : { pbkdf2Iterations: io.pbkdf2Iterations });
+  const asked = async (id: string): Promise<boolean> => {
+    const response = await request(io, `${origin}/api/secrets/${id}`, { method: "GET" });
+    if (response.ok) return true;
+    if (response.status === 404) return false;
+    throw await serverError(response);
+  };
+  const [plain, protectedOne] = await Promise.all([asked(derived.id), asked(derived.idPassphrase)]);
+  if (plain && protectedOne) throw new ExitError(EXIT.network, "The server's answer was not understood. Nothing was opened.");
+  if (!plain && !protectedOne) throw new ExitError(EXIT.gone, NO_MATCH);
+  return { origin, id: plain ? derived.id : derived.idPassphrase, key: derived.key, format: 2, passphrase: protectedOne, file: false };
+}
+
 function sendHints(io: Io, ttl: number, passphrase: boolean, file?: { name: string; size: number; maxTtl: number }): void {
   io.stderr.write(
     (file === undefined ? "" : `File: ${file.name} (${formatBytes(file.size)}). Files last at most ${describeTtl(file.maxTtl)}.\n`) +
@@ -768,6 +944,15 @@ function sendHints(io: Io, ttl: number, passphrase: boolean, file?: { name: stri
       (file === undefined
         ? "Receive it in a browser, or with: onetime get -  (then paste the link)\n"
         : "Receive it with: onetime get - -o FOLDER  (then paste the link)\n") +
+      (passphrase ? "Send the passphrase separately. A wrong one destroys the secret.\n" : ""),
+  );
+}
+
+function shortHints(io: Io, ttl: number, passphrase: boolean): void {
+  io.stderr.write(
+    "Short link: weaker than a normal link, and it lasts at most 1 day. Enter the code on the site's home page, or open the link.\n" +
+      `Opens once. Expires in ${describeTtl(ttl)} if not opened.\n` +
+      "Receive it with: onetime get -  (then paste the link or the code)\n" +
       (passphrase ? "Send the passphrase separately. A wrong one destroys the secret.\n" : ""),
   );
 }
@@ -927,9 +1112,13 @@ async function execute(command: Command, io: Io): Promise<number> {
       checkPassphraseOptions(io, command, !io.stdin.isTTY);
       const secret = await readSecretInput(io);
       const passphrase = await readNewPassphrase(io, command);
-      const link = await createLink(io, secret, command.ttl, server, passphrase);
+      const link =
+        command.short === undefined
+          ? await createLink(io, secret, command.ttl, server, passphrase)
+          : await createShortLink(io, secret, command.ttl, server, command.short, passphrase);
       io.stdout.write(`${link}\n`);
-      sendHints(io, command.ttl, passphrase !== undefined);
+      if (command.short === undefined) sendHints(io, command.ttl, passphrase !== undefined);
+      else shortHints(io, command.ttl, passphrase !== undefined);
       return EXIT.ok;
     }
     case "gen": {
@@ -941,10 +1130,14 @@ async function execute(command: Command, io: Io): Promise<number> {
       const server = resolveServer(command.server, io.env, io.defaultServer);
       checkPassphraseOptions(io, command, false);
       const passphrase = await readNewPassphrase(io, command);
-      const link = await createLink(io, secret, command.ttl, server, passphrase);
+      const link =
+        command.short === undefined
+          ? await createLink(io, secret, command.ttl, server, passphrase)
+          : await createShortLink(io, secret, command.ttl, server, command.short, passphrase);
       io.stdout.write(`${link}\n`);
       if (command.show) io.stderr.write(`Secret: ${secret}\n`);
-      sendHints(io, command.ttl, passphrase !== undefined);
+      if (command.short === undefined) sendHints(io, command.ttl, passphrase !== undefined);
+      else shortHints(io, command.ttl, passphrase !== undefined);
       return EXIT.ok;
     }
     case "get":
@@ -953,26 +1146,30 @@ async function execute(command: Command, io: Io): Promise<number> {
       const explicitText = command.server ?? (io.env.ONETIME_SERVER ? io.env.ONETIME_SERVER : undefined);
       const explicit = explicitText === undefined ? undefined : defaultServer;
       const input = await readLinkInput(io, command.link);
-      const parsed = parseLinkInput(input.text, defaultServer, explicit);
-      if (parsed === "invalid") {
+      const given = await parseOpenInput(input.text, defaultServer, explicit);
+      if (given === "invalid") {
         const shape = writersOn(io) ? "https://<host>/#2.<id>.<key>" : "https://<host>/#<id>.<key>";
         throw new ExitError(EXIT.badLink, `The link is damaged or incomplete. It should look like ${shape}.`);
       }
+      if ("error" in given) throw new ExitError(EXIT.badLink, given.error);
+      // Where the result goes is decided and checked before anything is looked up or used up.
+      const target = command.kind === "get" ? await planOutput(io, command.output, "link" in given ? given.link.file : false) : undefined;
+      const parsed = "link" in given ? given.link : await resolveShort(io, given.short.origin, given.short.code);
+      const looked = "short" in given;
       if (command.kind === "status") {
-        const response = await request(io, `${parsed.origin}/api/secrets/${parsed.id}`, { method: "GET" });
-        if (response.ok) {
-          const what = parsed.file ? "The file" : "The secret";
-          io.stderr.write(parsed.passphrase ? `${what} is still waiting (it needs a passphrase).\n` : `${what} is still waiting.\n`);
-          return EXIT.ok;
+        if (!looked) {
+          const response = await request(io, `${parsed.origin}/api/secrets/${parsed.id}`, { method: "GET" });
+          if (response.status === 404) {
+            io.stderr.write(`${GONE_MESSAGE}\n`);
+            return EXIT.gone;
+          }
+          if (!response.ok) throw await serverError(response);
         }
-        if (response.status === 404) {
-          io.stderr.write(`${GONE_MESSAGE}\n`);
-          return EXIT.gone;
-        }
-        throw await serverError(response);
+        const what = parsed.file ? "The file" : "The secret";
+        io.stderr.write(parsed.passphrase ? `${what} is still waiting (it needs a passphrase).\n` : `${what} is still waiting.\n`);
+        return EXIT.ok;
       }
-      // Where the result goes is decided and checked before the link is used up.
-      const target = await planOutput(io, command.output, parsed.file);
+      if (target === undefined) throw new Error("unreachable");
       let passphrase: string | undefined;
       if (parsed.passphrase) {
         if (command.passphraseFile !== undefined) passphrase = await readPassphraseFile(io, command.passphraseFile);

@@ -127,7 +127,7 @@ describe("send --short and gen --short", () => {
     const { opts } = setup({ stdin: null, prompt: words.join(" "), ...ITER });
     const io = makeIo(opts);
     expect(await run(["get"], io)).toBe(EXIT.ok);
-    expect(io.out).toBe("spoken\n".slice(0, -1) + (io.stdout.isTTY ? "\n" : ""));
+    expect(io.out).toBe("spoken");
     expect(io.prompts).toEqual(["Link or code (input hidden): "]);
     const sent2 = await send("joined", ["--words"], ITER);
     const io2 = makeIo(setup({ ...ITER }).opts);
