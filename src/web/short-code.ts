@@ -62,7 +62,6 @@ export function codeBytes(code: string): Uint8Array<ArrayBuffer> {
 export const CODE_PBKDF2_ITERATIONS = 600_000;
 
 const NO_SALT = new ArrayBuffer(0);
-const SALT = new TextEncoder().encode("onetime short v1");
 
 /** What a code names: the server ids of its two variants and the link key for the unchanged blob v2 codec. */
 export interface DerivedCode {
@@ -87,7 +86,7 @@ export async function deriveFromCode(code: string, opts: { pbkdf2Iterations?: nu
   let s: Uint8Array<ArrayBuffer> | undefined;
   try {
     const base = await crypto.subtle.importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
-    s = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: SALT, iterations }, base, 256));
+    s = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode("onetime short v1"), iterations }, base, 256));
     const hkdfKey = await crypto.subtle.importKey("raw", s, "HKDF", false, ["deriveBits"]);
     const bits = async (info: string, length: number) =>
       toBase64Url(

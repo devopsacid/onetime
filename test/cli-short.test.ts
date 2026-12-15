@@ -6,7 +6,8 @@ import type { Usage } from "../src/worker/usage";
 import { makeIo, routerFetch, SERVER, type Recorded } from "./cli-helpers";
 
 const PASS = "correct horse battery";
-const ITER = { pbkdf2Iterations: 1000 };
+// makeIo already sets pbkdf2Iterations: 1000 (workerd refuses the real count); the core hands it to the code KDF too.
+const ITER = {};
 
 function setup(extra: Parameters<typeof makeIo>[0] = {}, usage?: Usage) {
   const rec: Recorded = { urls: [], methods: [] };
@@ -91,7 +92,7 @@ describe("send --short and gen --short", () => {
     const io = makeIo({ stdin: "s", fetch: spy, env: { ONETIME_SERVER: SERVER }, ...ITER });
     expect(await run(["send", "--short"], io)).toBe(EXIT.ok);
     const secretCode = codeOf(io.out);
-    const derived = await deriveFromCode(secretCode, ITER);
+    const derived = await deriveFromCode(secretCode, { pbkdf2Iterations: 1000 });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.method).toBe("PUT");
     expect(seen[0]!.inm).toBe("*");
