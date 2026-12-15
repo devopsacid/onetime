@@ -38,5 +38,6 @@ describe("API contract on SQLite", () => {
       store.db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(ms, id);
     },
     ids: async () => (store.db.prepare("SELECT id FROM secrets").all() as { id: string }[]).map((r) => r.id),
+    burnt: async () => (store.db.prepare("SELECT id, until FROM burnt").all() as { id: string; until: number }[]).map((r) => ({ id: r.id, until: r.until })),
   });
 });

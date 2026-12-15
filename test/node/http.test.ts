@@ -641,14 +641,14 @@ describe("files through the Node server", () => {
     }
   });
 
-  /** Starts a POST that declares `total` bytes, sends `first` of them and keeps the request open. */
-  function stalled(port: number, total: number, first: number) {
+  /** Starts a POST (or, with `method` PUT and a `path` of a secret id, a PUT) that declares `total` bytes, sends `first` of them and keeps the request open. */
+  function stalled(port: number, total: number, first: number, method = "POST", path = "/api/secrets?ttl=3600") {
     const req = httpRequest({
       host: "127.0.0.1",
       port,
-      method: "POST",
-      path: "/api/secrets?ttl=3600",
-      headers: { "Content-Type": "application/octet-stream", "Content-Length": String(total) },
+      method,
+      path,
+      headers: { "Content-Type": "application/octet-stream", "Content-Length": String(total), ...(method === "PUT" ? { "If-None-Match": "*" } : {}) },
     });
     const done = new Promise<number>((resolve) => {
       req.on("response", (res) => {
@@ -682,6 +682,35 @@ describe("files through the Node server", () => {
       expect((await post(s.base, big(64), 3600)).status).toBe(201); // one slot is free again
       b.finish(900);
       expect(await b.done).toBe(201);
+    } finally {
+      await s.stop();
+    }
+  }, 30_000);
+
+  it("counts a PUT of a short secret as an upload, both as the one that waits and as the one that is refused", async () => {
+    const s = await own({ maxUploads: 1 });
+    try {
+      let arrived = 0;
+      s.app.server.on("request", () => arrived++);
+      const id = "P".repeat(22);
+      const put = (target: string) =>
+        fetch(`${s.base}/api/secrets/${target}?ttl=3600`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" },
+          body: big(64),
+        });
+
+      const a = stalled(s.port, 1000, 100, "PUT", `/api/secrets/${id}?ttl=3600`);
+      await waitForValue(() => arrived >= 1);
+      await new Promise((r) => setTimeout(r, 100));
+      const refusedPut = await put("Q".repeat(22));
+      expect(refusedPut.status).toBe(503);
+      expect(refusedPut.headers.get("retry-after")).toBe("5");
+      expect((await post(s.base, big(64), 3600)).status).toBe(503);
+      expect((await fetch(`${s.base}/api/secrets/${id}`)).status).toBe(404); // status checks are not uploads
+      a.finish(900);
+      expect(await a.done).toBe(201);
+      expect((await put("R".repeat(22))).status).toBe(201);
     } finally {
       await s.stop();
     }

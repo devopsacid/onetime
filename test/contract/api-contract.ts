@@ -9,6 +9,8 @@ import {
   MAX_TEXT_BLOB_BYTES,
   MAX_TTL_SECONDS,
   NEAR_FULL_MAX_TTL_SECONDS,
+  SHORT_MAX_TTL_SECONDS,
+  TOMBSTONE_MS,
   longTtlCap,
 } from "../../src/shared/limits";
 import type { Options } from "../../src/worker/index";
@@ -33,6 +35,8 @@ export interface ApiHarness {
   expiresAt(id: string): Promise<number | null>;
   setExpiresAt(id: string, ms: number): Promise<void>;
   ids(): Promise<string[]>;
+  /** `SELECT id, until FROM burnt`: the tombstones of deleted short secrets (migration 0004). */
+  burnt(): Promise<Array<{ id: string; until: number }>>;
 }
 
 /** The API contract, runtime-neutral: the same cases run against D1 (workerd) and SQLite (Node). */
@@ -847,20 +851,351 @@ export function defineApiContract(h: ApiHarness): void {
       expect(response.status).toBe(201);
     });
   });
+  describe("short secrets (PUT /api/secrets/<id>)", () => {
+    const T0 = 1_800_000_000_000;
+    const newId = (): string => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+
+    function put(
+      id: string,
+      body: BodyInit | null,
+      { ttl = "3600", headers = {} as Record<string, string>, options, query = "", match = true }: { ttl?: string; headers?: Record<string, string>; options?: Options; query?: string; match?: boolean } = {},
+    ): Promise<Response> {
+      return call(
+        `/api/secrets/${id}?ttl=${ttl}${query}`,
+        { method: "PUT", headers: { "Content-Type": "application/octet-stream", ...(match ? { "If-None-Match": "*" } : {}), ...headers }, ...(body === null ? {} : { body }) },
+        options,
+      );
+    }
+
+    async function putOk(id = newId(), blob = blobOf(64), ttl = "3600", options?: Options): Promise<string> {
+      const response = await put(id, blob, { ttl, options });
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ id });
+      return id;
+    }
+
+    async function empty(): Promise<void> {
+      for (const id of await h.ids()) await reveal(id);
+      expect(await rowCount()).toBe(0);
+    }
+
+    const WEEK = String(MAX_TTL_SECONDS);
+    const burntOf = async (id: string) => (await h.burnt()).filter((row) => row.id === id);
+
+    it("has the documented limits", () => {
+      expect(SHORT_MAX_TTL_SECONDS).toBe(86_400);
+      expect(TOMBSTONE_MS).toBe(7 * 24 * 60 * 60 * 1000);
+    });
+
+    it("stores the blob under the client's id, echoes the id and reveals the exact bytes once", async () => {
+      const blob = blobOf(300);
+      const id = await putOk(newId(), blob);
+      expect((await status(id)).status).toBe(200);
+      const first = await reveal(id);
+      expect(first.status).toBe(200);
+      expect(new Uint8Array(await first.arrayBuffer())).toEqual(blob);
+      expect((await reveal(id)).status).toBe(404);
+      expect((await status(id)).status).toBe(404);
+    });
+
+    it("stores the expiry from the ttl and accepts the largest ttl of 1 day", async () => {
+      const id = await putOk(newId(), blobOf(64), "86400", { now: T0 });
+      expect(await h.expiresAt(id)).toBe(T0 + 86_400_000);
+      const minimum = await putOk(newId(), blobOf(64), "60", { now: T0 });
+      expect(await h.expiresAt(minimum)).toBe(T0 + 60_000);
+    });
+
+    it("answers 404 for an id that does not match the id pattern, before anything else", async () => {
+      for (const id of ["short", "A".repeat(21), "A".repeat(23), "A".repeat(21) + "!", "A".repeat(21) + "%2F"]) {
+        const response = await put(id, blobOf(64), { match: false, headers: { "Content-Type": "text/plain" } });
+        expect(response.status, id).toBe(404);
+        await response.arrayBuffer();
+      }
+      expect((await call(`/api/secrets/${"A".repeat(22)}/extra`, { method: "PUT" })).status).toBe(404);
+    });
+
+    it("answers 428 without If-None-Match: * and stores nothing", async () => {
+      const before = await rowCount();
+      for (const headers of [{}, { "If-None-Match": '"abc"' }, { "If-None-Match": "W/*" }, { "If-Match": "*" }]) {
+        const response = await put(newId(), blobOf(64), { match: false, headers });
+        expect(response.status, JSON.stringify(headers)).toBe(428);
+        expect(((await response.json()) as { error: string }).error).toBeTruthy();
+      }
+      expect(await rowCount()).toBe(before);
+    });
+
+    it("answers 415 for a body that is not an octet stream", async () => {
+      const response = await put(newId(), "text", { headers: { "Content-Type": "text/plain" } });
+      expect(response.status).toBe(415);
+      await response.arrayBuffer();
+    });
+
+    it.each(["", "abc", "59", "1.5", "-3600", "1e3", String(MAX_TTL_SECONDS + 1)])("answers 400 for ttl %j", async (ttl) => {
+      const response = await put(newId(), blobOf(64), { ttl });
+      expect(response.status).toBe(400);
+      await response.arrayBuffer();
+    });
+
+    it("answers 409 with maxTtl 86400 for a ttl above 1 day, whatever else is wrong with it, and stores nothing", async () => {
+      const before = await rowCount();
+      for (const ttl of ["86401", "172800", String(MAX_TTL_SECONDS)]) {
+        const response = await put(newId(), blobOf(64), { ttl });
+        expect(response.status, ttl).toBe(409);
+        expect(((await response.json()) as { maxTtl: number }).maxTtl).toBe(86_400);
+      }
+      expect(await rowCount()).toBe(before);
+    });
+
+    it("takes exactly the largest text blob (16,418 bytes) and refuses 16,419 with 413, even when files are allowed", async () => {
+      expect(await putOk(newId(), blobOf(MAX_TEXT_BLOB_BYTES))).toBeTruthy();
+      const before = await rowCount();
+      const refused = await put(newId(), blobOf(MAX_TEXT_BLOB_BYTES + 1));
+      expect(refused.status).toBe(413);
+      await refused.arrayBuffer();
+      const big = await put(newId(), blobOf(MAX_BLOB_BYTES));
+      expect(big.status).toBe(413);
+      await big.arrayBuffer();
+      expect(await rowCount()).toBe(before);
+    });
+
+    it("stops reading an over-limit streamed body early", async () => {
+      const pulled = { bytes: 0 };
+      const response = await call(`/api/secrets/${newId()}?ttl=3600`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" },
+        body: streamOf(MAX_BLOB_BYTES * 50, 1024, pulled),
+        duplex: "half",
+      } as RequestInit);
+      expect(response.status).toBe(413);
+      expect(pulled.bytes).toBeLessThan(MAX_TEXT_BLOB_BYTES * 4);
+    });
+
+    it("answers 400 for a body of 28 bytes or less", async () => {
+      for (const size of [0, 1, 28]) {
+        const response = await put(newId(), size === 0 ? new Uint8Array(0) : blobOf(size));
+        expect(response.status, String(size)).toBe(400);
+        await response.arrayBuffer();
+      }
+    });
+
+    it("answers 412 for an id that is live, leaves the first secret untouched and does not count a create", async () => {
+      const original = blobOf(120);
+      const id = await putOk(newId(), original);
+      const before = await rowCount();
+      const bytesBefore = await h.storedBytes();
+      const second = await put(id, blobOf(90));
+      expect(second.status).toBe(412);
+      expect(((await second.json()) as { error: string }).error).toBe("This code is taken");
+      expect(await rowCount()).toBe(before);
+      expect(await h.storedBytes()).toBe(bytesBefore);
+      expect(new Uint8Array(await (await reveal(id)).arrayBuffer())).toEqual(original);
+    });
+
+    it("answers 412 for an id that a normal create made (a client cannot take a server-made id)", async () => {
+      const id = await createOk(blobOf(64));
+      expect((await put(id, blobOf(64))).status).toBe(412);
+    });
+
+    it("answers 412 for an expired id that was not purged yet and keeps refusing after the purge", async () => {
+      const id = await putOk(newId(), blobOf(64), "60", { now: T0 });
+      const later = { now: T0 + 120_000 };
+      expect((await put(id, blobOf(64), { options: later })).status).toBe(412);
+      expect(await h.ids()).not.toContain(id);
+      expect((await put(id, blobOf(64), { options: later })).status).toBe(412);
+      expect(await burntOf(id)).toEqual([{ id, until: T0 + 60_000 + TOMBSTONE_MS }]);
+    });
+
+    it("remembers a revealed short secret until 7 days after its expiry: a substitute is refused with 412", async () => {
+      const id = await putOk(newId(), blobOf(100), "3600", { now: T0 });
+      expect(await burntOf(id)).toEqual([]);
+      expect((await reveal(id, { now: T0 + 10 })).status).toBe(200);
+      expect(await burntOf(id)).toEqual([{ id, until: T0 + 3_600_000 + TOMBSTONE_MS }]);
+      expect(await h.ids()).not.toContain(id);
+
+      // The recipient must see "gone", not a substitute.
+      const attempt = await put(id, blobOf(100), { options: { now: T0 + 20 } });
+      expect(attempt.status).toBe(412);
+      expect((await status(id, { now: T0 + 20 })).status).toBe(404);
+      expect((await put(id, blobOf(100), { options: { now: T0 + 3_600_000 + TOMBSTONE_MS - 1 } })).status).toBe(412);
+    });
+
+    it("lets the id be used again once the tombstone has run out, and purges the tombstone", async () => {
+      const id = await putOk(newId(), blobOf(64), "60", { now: T0 });
+      expect((await reveal(id, { now: T0 })).status).toBe(200);
+      const until = T0 + 60_000 + TOMBSTONE_MS;
+      expect((await burntOf(id)).length).toBe(1);
+      expect(await putOk(id, blobOf(64), "60", { now: until })).toBe(id);
+      expect(await burntOf(id)).toEqual([]);
+    });
+
+    it("keeps one tombstone per id, also if the same id is stored and deleted again later", async () => {
+      const id = await putOk(newId(), blobOf(64), "60", { now: T0 });
+      await reveal(id, { now: T0 });
+      const until = T0 + 60_000 + TOMBSTONE_MS;
+      await putOk(id, blobOf(64), "60", { now: until });
+      await reveal(id, { now: until });
+      expect(await burntOf(id)).toEqual([{ id, until: until + 60_000 + TOMBSTONE_MS }]);
+    });
+
+    it("makes no tombstone for secrets that a normal create made", async () => {
+      const id = await createOk(blobOf(64), "3600", { now: T0 });
+      await reveal(id, { now: T0 });
+      const old = await createOk(blobOf(64), "60", { now: T0 });
+      await createOk(blobOf(64), "60", { now: T0 + 61_000 }); // purges `old`
+      expect(await h.ids()).not.toContain(old);
+      expect(await burntOf(id)).toEqual([]);
+      expect(await burntOf(old)).toEqual([]);
+    });
+
+    it("lets exactly one of many simultaneous PUTs on one id store, the rest get 412", async () => {
+      const id = newId();
+      const before = await rowCount();
+      const responses = await Promise.all(Array.from({ length: 12 }, () => put(id, blobOf(64))));
+      const codes = responses.map((r) => r.status).sort();
+      await Promise.all(responses.map((r) => r.arrayBuffer()));
+      expect(codes).toEqual([201, ...Array<number>(11).fill(412)]);
+      expect(await rowCount()).toBe(before + 1);
+      expect(await h.storedCounter()).toBe(await rowCount());
+    });
+
+    it("lets a revealed id win against simultaneous PUTs: none of them stores", async () => {
+      const id = await putOk(newId(), blobOf(64), "3600", { now: T0 });
+      await (await reveal(id, { now: T0 })).arrayBuffer();
+      const before = await rowCount();
+      const responses = await Promise.all(Array.from({ length: 6 }, () => put(id, blobOf(64), { options: { now: T0 + 5 } })));
+      await Promise.all(responses.map((r) => r.arrayBuffer()));
+      expect(responses.map((r) => r.status)).toEqual(Array(6).fill(412));
+      expect(await rowCount()).toBe(before);
+    });
+
+    it("keeps the counters exact: stored rows and bytes follow PUT, reveal and purge", async () => {
+      await putOk(newId(), blobOf(100), "60", { now: T0 });
+      const keep = await putOk(newId(), blobOf(200), "3600", { now: T0 });
+      expect(await h.storedCounter()).toBe(await rowCount());
+      expect(await h.storedBytes()).toBe(await h.sumBlobBytes());
+      await reveal(keep, { now: T0 });
+      await createOk(blobOf(64), "60", { now: T0 + 61_000 });
+      expect(await h.storedCounter()).toBe(await rowCount());
+      expect(await h.storedBytes()).toBe(await h.sumBlobBytes());
+    });
+
+    it("answers 503 with Retry-After while the table is full, and stores nothing", async () => {
+      await putOk();
+      const stored = await rowCount();
+      const response = await put(newId(), blobOf(64), { options: { maxStored: stored } });
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Retry-After")).toBe("300");
+      await response.arrayBuffer();
+      expect(await rowCount()).toBe(stored);
+      expect((await put(newId(), blobOf(64), { options: { maxStored: stored + 1 } })).status).toBe(201);
+    });
+
+    it("answers 503 when the byte budget is used up", async () => {
+      const response = await put(newId(), blobOf(300), { options: { maxStoredBytes: (await h.storedBytes()) + 299 } });
+      expect(response.status).toBe(503);
+      await response.arrayBuffer();
+    });
+
+    it("uses the whole cap for 1-day secrets (the near-full rule does not apply to them)", async () => {
+      await empty();
+      const options = { maxStored: 5 };
+      for (let i = 0; i < 4; i++) expect((await create(blobOf(64), { ttl: WEEK, options })).status).toBe(201);
+      expect((await put(newId(), blobOf(64), { ttl: "86400", options })).status).toBe(201);
+      expect(await rowCount()).toBe(5);
+      expect((await put(newId(), blobOf(64), { ttl: "3600", options })).status).toBe(503);
+      await empty();
+    });
+
+    it("lets exactly the free slots of simultaneous PUTs in", async () => {
+      const before = await rowCount();
+      const options = { maxStored: before + 2 };
+      const responses = await Promise.all(Array.from({ length: 10 }, () => put(newId(), blobOf(64), { options })));
+      const codes = responses.map((r) => r.status).sort();
+      await Promise.all(responses.map((r) => r.arrayBuffer()));
+      expect(codes).toEqual([201, 201, ...Array<number>(8).fill(503)]);
+    });
+
+    it("fails loudly with 500 and stores nothing when the counter row is missing, and recovers", async () => {
+      const before = await rowCount();
+      await h.removeCounter();
+      try {
+        const id = newId();
+        const response = await put(id, blobOf(64));
+        expect(response.status).toBe(500);
+        expect(((await response.json()) as { error: string }).error).toMatch(/internal|error/i);
+        expect(await rowCount()).toBe(before);
+        expect((await put(id, blobOf(64), { options: { maxStored: 10_000_000 } })).status).toBe(500);
+      } finally {
+        await h.restoreCounter();
+      }
+      expect((await put(newId(), blobOf(64))).status).toBe(201);
+    });
+
+    it("counts create/<kind> only on 201, from the kind in the query", async () => {
+      const calls: Array<[string, string]> = [];
+      const options = { usage: { count: (event: string, label: string) => void calls.push([event, label]) } } as Options;
+      const id = newId();
+      expect((await put(id, blobOf(64), { options, query: "&kind=text-pass" })).status).toBe(201);
+      expect((await put(id, blobOf(64), { options, query: "&kind=text" })).status).toBe(412);
+      expect((await put(newId(), blobOf(64), { options, query: "&kind=text", ttl: "172800" })).status).toBe(409);
+      expect((await put(newId(), blobOf(64), { options, query: "&kind=text", match: false })).status).toBe(428);
+      expect((await put(newId(), blobOf(64), { options, query: "&kind=nonsense" })).status).toBe(201);
+      expect(calls).toEqual([["create", "text-pass"], ["create", "unknown"]]);
+    });
+
+    it("sends the API security headers on every PUT answer", async () => {
+      for (const response of [
+        await put(newId(), blobOf(64)),
+        await put(newId(), blobOf(64), { match: false }),
+        await put(newId(), blobOf(64), { ttl: "x" }),
+        await put("short", blobOf(64)),
+      ]) {
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        expect(response.headers.get("X-Robots-Tag")).toBe("noindex");
+        expect(response.headers.get("Content-Security-Policy")).toBe("default-src 'none'; frame-ancestors 'none'");
+        await response.arrayBuffer();
+      }
+    });
+
+    it("keeps the other routes as they were: PUT on reveal or the collection is 405, other methods on a status path say GET, PUT", async () => {
+      const id = newId();
+      const onReveal = await call(`/api/secrets/${id}/reveal`, { method: "PUT" });
+      expect(onReveal.status).toBe(405);
+      expect(onReveal.headers.get("Allow")).toBe("POST");
+      const onCollection = await call("/api/secrets?ttl=3600", { method: "PUT" });
+      expect(onCollection.status).toBe(405);
+      expect(onCollection.headers.get("Allow")).toBe("POST");
+      for (const method of ["DELETE", "POST", "PATCH"]) {
+        const response = await call(`/api/secrets/${id}`, { method });
+        expect(response.status, method).toBe(405);
+        expect(response.headers.get("Allow"), method).toBe("GET, PUT");
+        await response.arrayBuffer();
+      }
+    });
+  });
 }
 
 /** The SQL a store sent while it served one reveal (`take`) and one capped insert, each recorded separately. */
 export interface IssuedSql {
   reveal: string[];
   insert: string[];
+  /** The statements of one `insertNewIfBelowCap` that stored a row (the PUT path). */
+  insertNew?: string[];
 }
 
 /** Structural guarantee behind the atomic claims: one statement each, and the reveal never SELECTs. */
-export function expectAtomicSql({ reveal, insert }: IssuedSql): void {
+export function expectAtomicSql({ reveal, insert, insertNew }: IssuedSql): void {
   const squash = (sql: string) => sql.replace(/\s+/g, " ").trim();
   expect(reveal.map(squash)).toHaveLength(1);
   expect(reveal[0]).toMatch(/^DELETE FROM secrets WHERE id = \? AND expires_at > \? RETURNING blob$/i);
   expect(reveal.join(" ")).not.toMatch(/\bselect\b/i);
   expect(insert.map(squash)).toHaveLength(1);
   expect(insert[0]).toMatch(/^INSERT INTO secrets \(id, blob, expires_at\) SELECT \S+, \S+, \S+ WHERE \(SELECT stored < \S+ AND bytes \+ length\(\S+\) <= \S+ FROM stats WHERE id = 1\)$/i);
+  if (insertNew !== undefined) {
+    // The PUT path: one statement that checks both caps and the tombstones and inserts; ON CONFLICT keeps an existing id.
+    expect(insertNew.map(squash)).toHaveLength(1);
+    expect(insertNew[0]).toMatch(
+      /^INSERT INTO secrets \(id, blob, expires_at, client_id\) SELECT \S+, \S+, \S+, 1 WHERE \(SELECT stored < \S+ AND bytes \+ length\(\S+\) <= \S+ FROM stats WHERE id = 1\) AND NOT EXISTS \(SELECT 1 FROM burnt WHERE id = \S+ AND until > \S+\) ON CONFLICT \(id\) DO NOTHING$/i,
+    );
+  }
 }

@@ -38,6 +38,9 @@ describe("D1 store statements", () => {
     into = [];
     expect(await store.take(id, now)).not.toBeNull();
     issued.reveal = into;
+    into = [];
+    expect(await store.insertNewIfBelowCap("c".repeat(22), new Uint8Array(40), now + 60_000, now, 10, 1000)).toBe("stored");
+    issued.insertNew = into;
     expectAtomicSql(issued);
   });
 });
@@ -64,5 +67,6 @@ describe("API contract on D1", () => {
       await env.DB.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").bind(ms, id).run();
     },
     ids: async () => (await env.DB.prepare("SELECT id FROM secrets").all<{ id: string }>()).results.map((r) => r.id),
+    burnt: async () => (await env.DB.prepare("SELECT id, until FROM burnt").all<{ id: string; until: number }>()).results,
   });
 });

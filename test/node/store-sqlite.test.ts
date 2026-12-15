@@ -50,7 +50,36 @@ describe("SqliteStore", () => {
     into = [];
     expect(await store.take("a".repeat(22), T0)).not.toBeNull();
     issued.reveal = into;
+    into = [];
+    expect(await store.insertNewIfBelowCap("b".repeat(22), blobOf(40), T0 + 60_000, T0, 10, 1_000_000)).toBe("stored");
+    issued.insertNew = into;
     expectAtomicSql(issued);
+  });
+
+  it("insertNewIfBelowCap tells stored, taken and full apart, and throws CounterMissingError without the counter row", async () => {
+    const id = "n".repeat(22);
+    expect(await store.insertNewIfBelowCap(id, blobOf(40), T0 + 60_000, T0, 10, 1_000_000)).toBe("stored");
+    expect(await store.insertNewIfBelowCap(id, blobOf(40), T0 + 60_000, T0, 10, 1_000_000)).toBe("taken");
+    expect(await store.insertNewIfBelowCap("o".repeat(22), blobOf(40), T0 + 60_000, T0, 1, 1_000_000)).toBe("full");
+    expect(await store.insertNewIfBelowCap("o".repeat(22), blobOf(40), T0 + 60_000, T0, 10, 50)).toBe("full");
+    // Taken wins over full: the id is the more useful answer.
+    expect(await store.insertNewIfBelowCap(id, blobOf(40), T0 + 60_000, T0, 1, 1_000_000)).toBe("taken");
+    store.db.prepare("DELETE FROM stats WHERE id = 1").run();
+    await expect(store.insertNewIfBelowCap("p".repeat(22), blobOf(40), T0 + 60_000, T0, 10, 1_000_000)).rejects.toThrow(CounterMissingError);
+  });
+
+  it("a deleted short secret leaves a tombstone until 7 days after its expiry, a normal one does not, and purgeExpired drops spent tombstones", async () => {
+    const week = 7 * 24 * 60 * 60 * 1000;
+    await store.insertNewIfBelowCap("s".repeat(22), blobOf(40), T0 + 1000, T0, 10, 1_000_000);
+    await store.insertIfBelowCap("n".repeat(22), blobOf(40), T0 + 1000, 10, 1_000_000);
+    expect(await store.take("s".repeat(22), T0)).not.toBeNull();
+    expect(await store.take("n".repeat(22), T0)).not.toBeNull();
+    expect(store.db.prepare("SELECT id, until FROM burnt").all()).toEqual([{ id: "s".repeat(22), until: T0 + 1000 + week }]);
+    expect(await store.insertNewIfBelowCap("s".repeat(22), blobOf(40), T0 + 2000, T0 + 5, 10, 1_000_000)).toBe("taken");
+    await store.purgeExpired(T0 + 1000 + week - 1);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM burnt").get()).toEqual({ n: 1 });
+    await store.purgeExpired(T0 + 1000 + week);
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM burnt").get()).toEqual({ n: 0 });
   });
 
   it("round-trips every byte value", async () => {
@@ -270,7 +299,7 @@ describe("migrations", () => {
     v2.db.prepare("UPDATE stats SET stored = 99 WHERE id = 1").run();
     await v2.close();
 
-    const v3 = openSqliteStore(dbPath, all);
+    const v3 = openSqliteStore(dbPath, all.slice(0, 3));
     expect(v3.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
     const total = sizes.reduce((a, b) => a + b, 0);
     expect(v3.db.prepare("SELECT stored, bytes FROM stats WHERE id = 1").get()).toEqual({ stored: 5, bytes: total });
@@ -285,6 +314,33 @@ describe("migrations", () => {
     expect(await v3.insertIfBelowCap("n".repeat(22), blobOf(100), 9_000_000_000_000, 10, 16_423 + 100)).toBe(true);
     expect(v3.db.prepare("SELECT stored, bytes FROM stats WHERE id = 1").get()).toEqual({ stored: 3, bytes: 16_523 });
     await v3.close();
+  });
+
+  it("0004 adds tombstones to a version-3 database: old rows keep working and leave no tombstone", async () => {
+    const dbPath = join(dir.path, "short.db");
+    const all = migrations();
+    expect(all.length).toBe(4);
+    expect(all[3]!.name).toBe("0004_short.sql");
+    const v3 = openSqliteStore(dbPath, all.slice(0, 3));
+    v3.db.prepare("INSERT INTO secrets (id, blob, expires_at) VALUES (?, ?, ?)").run("old1", new Uint8Array(40), 9_000_000_000_000);
+    v3.db.prepare("INSERT INTO secrets (id, blob, expires_at) VALUES (?, ?, ?)").run("old2", new Uint8Array(40), 1);
+    await v3.close();
+
+    const v4 = openSqliteStore(dbPath, all);
+    expect(v4.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    expect(v4.db.prepare("SELECT id, client_id FROM secrets ORDER BY id").all()).toEqual([
+      { id: "old1", client_id: 0 },
+      { id: "old2", client_id: 0 },
+    ]);
+    expect(v4.db.prepare("SELECT stored, bytes FROM stats WHERE id = 1").get()).toEqual({ stored: 2, bytes: 80 });
+    const triggers = (v4.db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+    expect(triggers).toEqual(["secrets_burnt", "secrets_stats_delete", "secrets_stats_insert"]);
+    expect(await v4.take("old1", 2)).not.toBeNull();
+    await v4.purgeExpired(2);
+    expect(v4.db.prepare("SELECT COUNT(*) AS n FROM burnt").get()).toEqual({ n: 0 });
+    expect(v4.db.prepare("SELECT stored, bytes FROM stats WHERE id = 1").get()).toEqual({ stored: 0, bytes: 0 });
+    expect(await v4.insertIfBelowCap("new1", new Uint8Array(40), 9_000_000_000_000, 10, 1_000_000)).toBe(true);
+    await v4.close();
   });
 
   it("0003 on an empty version-2 database starts both counters at zero", async () => {
