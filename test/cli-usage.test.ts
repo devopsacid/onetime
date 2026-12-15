@@ -63,7 +63,8 @@ describe("the CLI tells the server the kind of link", () => {
     const s = setup({ writeFormat: 1, writeFiles: false, stdin: "old\n" });
     const io = makeIo(s.opts);
     expect(await run(["send"], io)).toBe(EXIT.ok);
-    expect(io.out).toMatch(/#[^.2][^.]*\.[^.]+$/);
+    // A v1 link has two segments after #, `<id>.<key>`; the id may start with any character, including 2.
+    expect(new URL(io.out.trim()).hash.slice(1).split(".")).toHaveLength(2);
     expect(s.calls).toEqual([["create", "text"]]);
     const get = makeIo({ ...s.opts });
     expect(await run(["get", io.out.trim()], get)).toBe(EXIT.ok);
