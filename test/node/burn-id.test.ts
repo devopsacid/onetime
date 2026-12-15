@@ -171,6 +171,72 @@ describe("tools/burn-id.mjs", () => {
     expect(seen).toEqual([]);
   });
 
+  describe("short codes", () => {
+    // Ids of the plan's test vector k7mq-x2fp-9dtw, computed independently of the tool (docs/plans/short-links.md).
+    const CODE = "k7mq-x2fp-9dtw";
+    const PLAIN_ID = "vfN1-6bQHXNzWo0xonkMjQ";
+    const PASS_ID = "rCIuvyVtH2LaHPDDFahk-Q";
+
+    async function put(id: string): Promise<void> {
+      const response = await fetch(`${origin}/api/secrets/${id}?ttl=3600`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" },
+        body: crypto.getRandomValues(new Uint8Array(100)),
+      });
+      expect(response.status).toBe(201);
+    }
+
+    it.each([
+      ["a bare code", CODE],
+      ["a code without hyphens", "k7mqx2fp9dtw"],
+      ["a code in capitals with spaces", "K7MQ X2FP 9DTW"],
+      ["s.<code>", `s.${CODE}`],
+      ["#s.<code>", `#s.${CODE}`],
+      ["a link", `${origin}/#s.${CODE}`],
+      ["a link with a percent-encoded hyphen", `${origin}/#s.k7mq%2Dx2fp-9dtw`],
+    ])("takes %s: derives both ids locally and deletes the secret under either", async (_label, input) => {
+      await put(PLAIN_ID);
+      const r = await run([origin, input]);
+      expect(r).toEqual({ code: 0, out: "deleted\n", err: "" });
+      expect(rows()).toBe(0);
+      expect(revealCalls()).toEqual([
+        { method: "POST", url: `/api/secrets/${PLAIN_ID}/reveal` },
+        { method: "POST", url: `/api/secrets/${PASS_ID}/reveal` },
+      ]);
+      expect(JSON.stringify(seen)).not.toContain(CODE);
+      expect(JSON.stringify(seen)).not.toContain("k7mqx2fp9dtw");
+    });
+
+    it("deletes the passphrase variant too, and prints 'not stored' when neither exists", async () => {
+      await put(PASS_ID);
+      expect(await run([origin, CODE])).toEqual({ code: 0, out: "deleted\n", err: "" });
+      expect(rows()).toBe(0);
+      expect(await run([origin, CODE])).toEqual({ code: 0, out: "not stored\n", err: "" });
+    });
+
+    it("leaves a tombstone like any reveal, so the code cannot be re-used", async () => {
+      await put(PLAIN_ID);
+      await run([origin, CODE]);
+      const again = await fetch(`${origin}/api/secrets/${PLAIN_ID}?ttl=3600`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" },
+        body: crypto.getRandomValues(new Uint8Array(100)),
+      });
+      expect(again.status).toBe(412);
+    });
+
+    it("refuses an unreadable code, and the word spelling, with exit 2 and sends nothing", async () => {
+      for (const input of ["s.k7mq-x2fp-9dtu", "s.k7mq-x2fp-9dt", "s.okay-episode-pen-uncle-resemble-total", "okay episode pen uncle resemble total"]) {
+        const r = await run([origin, input]);
+        expect(r.code, input).toBe(2);
+        expect(r.out).toBe("");
+        expect(r.err).not.toContain("k7mq");
+      }
+      expect((await run([origin, "s.okay-episode-pen-uncle-resemble-total"])).err).toMatch(/characters/);
+      expect(seen).toEqual([]);
+    });
+  });
+
   it("exits 5 when the server cannot be reached or answers an error", async () => {
     const down = await run(["http://127.0.0.1:1", "A".repeat(22)]);
     expect(down.code).toBe(5);
