@@ -1,4 +1,5 @@
 import { FORMAT_PATTERN, ID_PATTERN, KEY_PATTERN } from "../shared/limits";
+import { formatCode, parseCodeInput } from "./short-code";
 
 export interface SecretLink {
   id: string;
@@ -33,4 +34,34 @@ export function parseFragment(hash: string): SecretLink | "invalid" | null {
     return { id, key, format: 2, passphrase: format.endsWith("p"), file: format.startsWith("2f") };
   }
   return "invalid";
+}
+
+/** A short link (`#s.<code>`, docs/plans/short-links.md decision 4): the code is both the address and the key. */
+export interface ShortLink {
+  /** Canonical `xxxx-xxxx-xxxx`. */
+  code: string;
+  /** Which spelling the link used. Writers always emit "chars"; a hand-typed link may use "words". */
+  spelling: "chars" | "words";
+}
+
+/** `https://host/#s.k7mq-x2fp-9dtw`: always the character spelling. Throws if `code` is not a code. */
+export function buildShortLink(origin: string, code: string): string {
+  return `${origin}/#s.${formatCode(code.replaceAll("-", ""))}`;
+}
+
+/**
+ * `null` = not a short fragment (callers fall through to `parseFragment`); "invalid" = the `s.` prefix with a spelling that is
+ * not a code. Async because the word spelling loads the word list (a separate chunk) only when it is used. Makes no request.
+ */
+export async function parseShortFragment(hash: string): Promise<ShortLink | "invalid" | null> {
+  const fragment = hash.replace(/^#/, "");
+  if (!/^[sS]\./.test(fragment)) return null;
+  let spelling: string;
+  try {
+    spelling = decodeURIComponent(fragment.slice(2));
+  } catch {
+    return "invalid";
+  }
+  const parsed = await parseCodeInput(spelling);
+  return "code" in parsed ? { code: parsed.code, spelling: parsed.spelling } : "invalid";
 }

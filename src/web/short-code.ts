@@ -105,3 +105,37 @@ export async function deriveFromCode(code: string, opts: { pbkdf2Iterations?: nu
     s?.fill(0);
   }
 }
+
+export type CodeInput =
+  | { code: string; spelling: "chars" | "words" }
+  | { error: "length" | "character" }
+  | { error: "count" }
+  | { error: "word"; position: number }
+  | { error: "check" };
+
+const WORD_SEPARATORS = /(?:%20|[-_.,\s])+/;
+
+/**
+ * Reads a code in either spelling (docs/plans/short-links.md, decisions 1, 2): 12 symbols after normalisation = the character
+ * spelling, else 6 words. Also takes a pasted short link (`https://host/#s.<code>`, `#s.<code>` or `s.<code>`). Nothing is derived
+ * or sent. The word list loads lazily (dynamic import), only when the text is not a character code. Errors: "length" or
+ * "character" (character spelling), "count", "word" with a position 1 to 6, "check" (word spelling).
+ */
+export async function parseCodeInput(input: string): Promise<CodeInput> {
+  let text = input;
+  const hash = text.indexOf("#");
+  if (hash >= 0) text = text.slice(hash + 1);
+  text = text.replace(/^\s*s\./i, "");
+  const chars = normalizeCode(text);
+  if ("code" in chars) return { code: formatCode(chars.code), spelling: "chars" };
+  const tokens = text.normalize("NFKC").toLowerCase().split(WORD_SEPARATORS).filter((token) => token !== "");
+  // Several plain-letter words that cannot be a 12-symbol code are a word attempt; anything else is a character attempt.
+  const wordLike = tokens.length >= 2 && tokens.every((token) => /^[a-z]{3,}$/.test(token));
+  const letters = tokens.join("").length;
+  if (tokens.length === 6 || (wordLike && letters > CODE_LENGTH)) {
+    const { parseWords } = await import("./code-words");
+    const parsed = await parseWords(text);
+    return "code" in parsed ? { code: parsed.code, spelling: "words" } : parsed;
+  }
+  return chars;
+}
