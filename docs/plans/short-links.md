@@ -329,3 +329,18 @@ Computed on 2026-12-15 with `node:crypto` from the specification above (a scratc
 8. **Separate usage label for short links.** **Recommendation: no** (closed set and privacy texts stay as they are).
 9. **KDF cost:** 600,000 iterations as in v2, or more (e.g. 2,000,000: attacker cost and waiting time both × 3.3). **Recommendation: 600,000**; the passphrase is the stronger lever.
 10. **Digits as a third spelling.** **Recommendation: later**, if users ask.
+
+## Owner decisions (2026-12-15)
+
+All ten open-question recommendations above are accepted:
+
+1. 6 words (BIP39 with the four homophones replaced, the same 60 bits plus a check).
+2. Live mode later (a separate ADR, not now).
+3. Maximum TTL of 1 day for short links.
+4. Passphrase allowed.
+5. Tombstones for 7 days after expiry.
+6. Word list: BIP39 with the four replacements, the owner reviews the final list before deploy.
+7. Lowercase display.
+8. No new usage label.
+9. 600,000 rounds.
+10. Digits later.
