@@ -1,6 +1,7 @@
 import { ApiError, BodyReadError } from "./api";
 import type { AesKey, LinkKey, OpenedPayload } from "./crypto";
 import { validatePassphrase, type PassphraseProblem } from "./passphrase";
+import type { CodeInput, DerivedCode } from "./short-code";
 
 export type OpenPhase = "preparing" | "revealing" | "revealed";
 
@@ -89,4 +90,65 @@ export async function openSecretGuarded(
     if (guard.isCurrent(ticket)) onPhase(phase);
   });
   return guard.isCurrent(ticket) ? { stale: false, outcome } : { stale: true };
+}
+
+// ---------- short codes ----------
+
+export interface LookupDeps {
+  /** The slow step (deriveFromCode). */
+  derive(code: string): Promise<DerivedCode>;
+  /** `GET /api/secrets/<id>`: true on 200, false on 404, throws on anything else. Never uses a secret up. */
+  exists(id: string): Promise<boolean>;
+}
+
+export type CodeLookup =
+  /** Exactly one variant exists: the link to reveal it with. */
+  | { kind: "found"; link: LinkKey & { id: string } }
+  /** Neither id exists: a typo, already opened, or expired. */
+  | { kind: "none" }
+  /** Both exist (chance 2^-60): reveal nothing. */
+  | { kind: "ambiguous" }
+  /** A status lookup failed: the variant is unknown, so no Reveal may be offered. */
+  | { kind: "error"; error: unknown }
+  /** The slow step failed: nothing was sent. */
+  | { kind: "prepare-failed" };
+
+/**
+ * Finds out which variant (without or with a passphrase) a code names by asking the status route for both ids, in parallel
+ * (docs/plans/short-links.md, decision 5). Nothing here can reveal: the deps have no reveal. Only an exact "one of the two
+ * exists" answer returns a link.
+ */
+export async function lookUpCode(code: string, deps: LookupDeps): Promise<CodeLookup> {
+  let derived: DerivedCode;
+  try {
+    derived = await deps.derive(code);
+  } catch {
+    return { kind: "prepare-failed" };
+  }
+  try {
+    const [plain, protectedOne] = await Promise.all([deps.exists(derived.id), deps.exists(derived.idPassphrase)]);
+    if (plain && protectedOne) return { kind: "ambiguous" };
+    if (!plain && !protectedOne) return { kind: "none" };
+    return { kind: "found", link: { id: plain ? derived.id : derived.idPassphrase, key: derived.key, format: 2, passphrase: protectedOne, file: false } };
+  } catch (error) {
+    return { kind: "error", error };
+  }
+}
+
+export const NO_MATCH_TEXT =
+  "No secret matches this code. Check it for typos. If it is right, it was already opened or has expired. Nothing was used up.";
+
+/** What is wrong with a code that did not parse; shown before anything is derived or sent. */
+export function codeProblemText(problem: Extract<CodeInput, { error: string }>): string {
+  switch (problem.error) {
+    case "length":
+    case "count":
+      return "A code has 12 characters, or 6 words.";
+    case "character":
+      return "This code has a character that cannot be in a code.";
+    case "word":
+      return `Word ${problem.position} is not in the word list.`;
+    case "check":
+      return "These words do not fit together. Check them for typos.";
+  }
 }
