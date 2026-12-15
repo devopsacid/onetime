@@ -13,9 +13,12 @@
 // (xxxx-xxxx-xxxx, any case, o/i/l read as 0/1/1) are turned into the two ids a code names (without and with a passphrase,
 // PBKDF2 600,000 rounds then HKDF, as src/web/short-code.ts) and only those ids are sent, one reveal each. The code is also
 // the key, so it is never printed or sent, and the blob is never fetched or opened (the answer is thrown away). The 6-word
-// spelling is not supported here: ask the reporter for the character spelling. Prints `deleted` if either id was stored.
+// spelling works too: the list is read from src/web/wordlist.ts of this checkout (the format's own copy, so they cannot drift)
+// and the check bits are verified as parseWords does (exact words and 4-letter beginnings; the homophone aliases of the page
+// are not read here, so copy the words as shown). Prints `deleted` if either id was stored.
 
-import { hkdfSync, pbkdf2Sync } from "node:crypto";
+import { createHash, hkdfSync, pbkdf2Sync } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 // Same pattern as ID_PATTERN in src/shared/limits.ts (a test keeps them equal).
 const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -60,6 +63,40 @@ function normalizeCode(text) {
   return symbols.length === 12 && [...symbols].every((ch) => CODE_ALPHABET.includes(ch)) ? symbols : null;
 }
 
+let wordList = null;
+/** The 2,048 words of the format, from the repo's own module (a template string, one or more per line). */
+function loadWordList() {
+  if (wordList === null) {
+    const source = readFileSync(new URL("../src/web/wordlist.ts", import.meta.url), "utf8");
+    const body = /const TEXT = `([^`]*)`/.exec(source)?.[1] ?? "";
+    wordList = body.trim().split(/\s+/);
+    if (wordList.length !== 2048) usage("src/web/wordlist.ts does not hold 2,048 words; run this tool from a complete checkout");
+  }
+  return wordList;
+}
+
+/** The 12 symbols of the code spelled as 6 words, or `{ error }`: count, word N, or check (as parseWords in src/web/code-words.ts). */
+function symbolsOfWords(text) {
+  const tokens = text.normalize("NFKC").toLowerCase().split(/(?:%20|[-_.,\s])+/).filter((token) => token !== "");
+  if (tokens.length !== 6) return { error: "a code made of words has 6 words" };
+  const list = loadWordList();
+  let value = 0n;
+  for (let i = 0; i < 6; i++) {
+    let index = list.indexOf(tokens[i]);
+    if (index < 0 && tokens[i].length >= 4 && /^[a-z]+$/.test(tokens[i])) index = list.findIndex((word) => word.slice(0, 4) === tokens[i].slice(0, 4));
+    if (index < 0) return { error: `word ${i + 1} is not in the word list` };
+    value = (value << 11n) | BigInt(index);
+  }
+  const code = value >> 6n;
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64BE(code);
+  const check = createHash("sha256").update(Buffer.concat([Buffer.from("onetime short v1 check", "ascii"), bytes])).digest()[0] >> 2;
+  if (check !== Number(value & 63n)) return { error: "these words do not fit together; ask the reporter to check them" };
+  let symbols = "";
+  for (let i = 11; i >= 0; i--) symbols += CODE_ALPHABET[Number((code >> BigInt(5 * i)) & 31n)];
+  return { symbols };
+}
+
 /** The two ids a code names, derived locally: without and with a passphrase. */
 function idsOfCode(symbols) {
   let value = 0n;
@@ -91,10 +128,15 @@ function extractCodeIds(input) {
   } catch {
     // keep the text as it is
   }
-  const symbols = normalizeCode(text);
+  let symbols = normalizeCode(text);
   if (symbols === null) {
-    if (prefixed) usage("that short link has no code of 12 characters (xxxx-xxxx-xxxx); the word spelling is not supported here, use the character spelling");
-    return null;
+    // Six words are tried when the text is an `s.` form or has no other shape (a bare id would have been taken above).
+    const tokens = text.split(/(?:%20|[-_.,\s])+/).filter((token) => token !== "");
+    if (prefixed || (tokens.length >= 5 && tokens.every((token) => /^[A-Za-z]{3,}$/.test(token)))) {
+      const words = symbolsOfWords(text);
+      if ("error" in words) usage(`that short code cannot be read: ${words.error}`);
+      symbols = words.symbols;
+    } else return null;
   }
   return idsOfCode(symbols);
 }
