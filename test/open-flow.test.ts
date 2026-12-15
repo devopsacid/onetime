@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, BodyReadError } from "../src/web/api";
 import { createCodec } from "../src/web/crypto";
 import { createLatestGuard } from "../src/web/latest";
-import { NO_MATCH_TEXT, codeProblemText, lookUpCode, openSecret, openSecretGuarded, type LookupDeps, type OpenDeps, type OpenPhase } from "../src/web/open-flow";
+import { NO_MATCH_TEXT, WORDLIST_FAILED_TEXT, codeProblemText, lookUpCode, readCode, openSecret, openSecretGuarded, type LookupDeps, type OpenDeps, type OpenPhase } from "../src/web/open-flow";
 import { deriveFromCode } from "../src/web/short-code";
 import { passphraseProblemText, planCreate, passphraseCreateEnabled } from "../src/web/passphrase-ui";
 
@@ -260,5 +260,22 @@ describe("codeProblemText", () => {
   it("the no-match text says nothing was used up", () => {
     expect(NO_MATCH_TEXT).toMatch(/No secret matches this code/);
     expect(NO_MATCH_TEXT).toMatch(/Nothing was used up/);
+  });
+});
+
+describe("readCode (a failed word-list load)", () => {
+  it("passes a result through", async () => {
+    expect(await readCode(async () => ({ code: "k7mq-x2fp-9dtw" }))).toEqual({ code: "k7mq-x2fp-9dtw" });
+  });
+
+  it("turns a failed load into a wordlist error with a plain text, never a throw", async () => {
+    const outcome = await readCode(async () => {
+      throw new TypeError("Failed to fetch dynamically imported module");
+    });
+    expect(outcome).toEqual({ error: "wordlist" });
+    expect(codeProblemText({ error: "wordlist" })).toBe(WORDLIST_FAILED_TEXT);
+    expect(WORDLIST_FAILED_TEXT).toMatch(/word list could not be loaded/);
+    expect(WORDLIST_FAILED_TEXT).toMatch(/12-character code/);
+    expect(WORDLIST_FAILED_TEXT).toMatch(/reload/i);
   });
 });

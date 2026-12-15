@@ -280,6 +280,38 @@ for (const { name, browser } of browsers) {
       }
     });
 
+    it("a blocked word-list chunk gives a clear message on the field and on a words link, burns nothing, restores the button", async () => {
+      const a = await session(browser);
+      const b = await session(browser);
+      try {
+        const made = await createShort(a, "chunk test");
+        const id = (await deriveFromCode(made.code)).id;
+        await b.context.route("**/assets/code-words-*.js", (route) => route.abort());
+        const page = await b.context.newPage();
+        await page.goto("/");
+        await visible(page, "view-create");
+        await page.locator("#code-input").fill(made.words.join(" "));
+        await page.locator("#code-submit").click();
+        await page.locator("#code-error").waitFor({ state: "visible" });
+        assert.match(await page.locator("#code-error").textContent(), /word list could not be loaded.*12-character code/s);
+        assert.equal(await page.locator("#code-submit").textContent(), "Open");
+        assert.equal(await page.locator("#code-submit").isEnabled(), true);
+        const link = await b.context.newPage();
+        await link.goto(`/#s.${made.words.join("-")}`);
+        await goneTitle(link, "The word list could not be loaded");
+        assert.match(await link.locator("#gone-text").textContent(), /12-character code/);
+        assert.equal(await statusOf(id), 200, "nothing was used up");
+        // The character spelling needs no list and still works with the chunk blocked.
+        await page.locator("#code-input").fill(made.code);
+        await page.locator("#code-submit").click();
+        await visible(page, "view-open");
+        await a.verify();
+        await b.verify({ allowConsole: [/404/, /code-words|Failed to load|ERR_FAILED|net::/i] });
+      } finally {
+        await Promise.all([a.close(), b.close()]);
+      }
+    });
+
     it("Share another secret clears the code field and its message", async () => {
       const a = await session(browser);
       try {
