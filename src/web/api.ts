@@ -1,5 +1,5 @@
 import type { ClientKind } from "../shared/usage";
-import { MAX_TTL_SECONDS, MIN_TTL_SECONDS, parseLimits, type ServerLimits } from "../shared/limits";
+import { ID_PATTERN, MAX_TTL_SECONDS, MIN_TTL_SECONDS, parseLimits, type ServerLimits } from "../shared/limits";
 
 export class ApiError extends Error {
   constructor(
@@ -37,6 +37,25 @@ export async function createSecret(blob: Uint8Array<ArrayBuffer>, ttlSeconds: nu
   });
   if (!response.ok) return fail(response);
   return ((await response.json()) as { id: string }).id;
+}
+
+/**
+ * Stores a short secret under the client-chosen `id` (derived from its code, see short-code.ts): `PUT /api/secrets/<id>` with
+ * `If-None-Match: *`. Resolves when the server echoes the same id. Throws ApiError: 412 = the code is taken (the caller draws a
+ * new code and retries once), 409 with `maxTtl` = ttl above 1 day, 405 = the server has no short links, 503 = full. `kind`
+ * only feeds the aggregate usage counters.
+ */
+export async function createShortSecret(id: string, blob: Uint8Array<ArrayBuffer>, ttlSeconds: number, kind: ClientKind, signal?: AbortSignal): Promise<void> {
+  if (!ID_PATTERN.test(id)) throw new Error("Invalid id");
+  const response = await fetch(`/api/secrets/${id}?ttl=${ttlSeconds}&kind=${kind}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/octet-stream", "If-None-Match": "*" },
+    body: blob,
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) return fail(response);
+  const echoed = ((await response.json()) as { id?: unknown }).id;
+  if (echoed !== id) throw new ApiError(502, "The server answered with a different id");
 }
 
 export async function secretExists(id: string): Promise<boolean> {
