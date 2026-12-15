@@ -60,6 +60,12 @@ export const DEFAULT_TTL_SECONDS = 24 * 60 * 60;
 /** Global safety valve: create returns 503 while this many unexpired secrets are stored. */
 export const MAX_STORED_SECRETS = 20_000;
 
+/** Short secrets (PUT /api/secrets/<id>, docs/plans/short-links.md) can last at most this long: 1 day (409 with maxTtl otherwise). */
+export const SHORT_MAX_TTL_SECONDS = 24 * 60 * 60;
+
+/** A deleted short secret's id is refused for new secrets until this long after the secret's planned expiry: 7 days (migration 0004). */
+export const TOMBSTONE_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** While the store is above 80 % of the cap, links may last at most this long (409 otherwise). */
 export const NEAR_FULL_MAX_TTL_SECONDS = 24 * 60 * 60;
 

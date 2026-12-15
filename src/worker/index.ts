@@ -13,6 +13,7 @@ import {
   longTtlCap,
   MAX_TTL_SECONDS,
   MIN_TTL_SECONDS,
+  SHORT_MAX_TTL_SECONDS,
 } from "../shared/limits";
 import { CounterMissingError, type SecretStore, type WaitUntil } from "./store";
 import { noUsage, parseKind, safeCount, type Usage } from "./usage";
@@ -174,6 +175,46 @@ async function createSecret(request: Request, store: SecretStore, url: URL, now:
   return json(201, { id });
 }
 
+/**
+ * PUT /api/secrets/<id>: a short secret under an id the client chose (docs/plans/short-links.md, decision 6). Text-sized blobs
+ * only, at most SHORT_MAX_TTL_SECONDS, never overwrites (If-None-Match: * is required), and an id that was used stays taken
+ * until its tombstone runs out (migration 0004). Counted as create/<kind> only on 201.
+ */
+async function putSecret(request: Request, store: SecretStore, url: URL, id: string, now: number, caps: Caps, usage: Usage): Promise<Response> {
+  if (request.headers.get("If-None-Match") !== "*") return error(428, "If-None-Match: * is required");
+  if (request.headers.get("Content-Type") !== "application/octet-stream") return error(415, "Body must be application/octet-stream");
+
+  const ttlParam = url.searchParams.get("ttl") ?? "";
+  const ttl = /^\d+$/.test(ttlParam) ? Number(ttlParam) : NaN;
+  if (!Number.isSafeInteger(ttl) || ttl < MIN_TTL_SECONDS || ttl > MAX_TTL_SECONDS) return error(400, "Invalid ttl");
+  if (ttl > SHORT_MAX_TTL_SECONDS) {
+    return json(409, { error: "Short links can last at most 1 day.", maxTtl: SHORT_MAX_TTL_SECONDS });
+  }
+
+  const limit = Math.min(MAX_TEXT_BLOB_BYTES, caps.maxBlob);
+  const declared = request.headers.get("Content-Length");
+  if (declared !== null && /^\d+$/.test(declared) && Number(declared) > limit) return error(413, "Secret is too large");
+  const blob = await readBounded(request.body, limit);
+  if (blob === null) return error(413, "Secret is too large");
+  if (blob.byteLength <= BLOB_OVERHEAD_BYTES) return error(400, "Invalid secret size");
+
+  await store.purgeExpired(now);
+
+  let result: "stored" | "full" | "taken";
+  try {
+    result = await store.insertNewIfBelowCap(id, blob, now + ttl * 1000, now, caps.maxStored, caps.maxStoredBytes);
+  } catch (e) {
+    if (!(e instanceof CounterMissingError)) throw e;
+    console.error(e.name); // the name only: nothing about the request
+    return error(500, "Internal error");
+  }
+  if (result === "taken") return error(412, "This code is taken");
+  if (result === "full") return error(503, "The service is full right now, try again later", { "Retry-After": "300" });
+  const kind = parseKind(url.searchParams.get("kind"));
+  safeCount(usage, "create", kind);
+  return json(201, { id });
+}
+
 /** The router: a plain function so tests can call it and the Pages Function can delegate to it. */
 export async function handle(
   request: Request,
@@ -231,7 +272,16 @@ export async function handle(
     });
   }
 
-  if (request.method !== "GET") return error(405, "Method not allowed", { Allow: "GET" });
+  if (request.method === "PUT") {
+    return putSecret(request, store, url, id, now, {
+      maxStored: options.maxStored ?? MAX_STORED_SECRETS,
+      maxStoredBytes: options.maxStoredBytes ?? MAX_STORED_BYTES,
+      maxLargeBytes: options.maxLargeBytes ?? MAX_LARGE_STORED_BYTES,
+      maxFileTtl: options.maxFileTtl ?? LARGE_MAX_TTL_SECONDS,
+      maxBlob: blobLimit(options),
+    }, usage);
+  }
+  if (request.method !== "GET") return error(405, "Method not allowed", { Allow: "GET, PUT" });
   const found = await store.exists(id, now);
   ctx.waitUntil(store.purgeExpired(now));
   return found ? json(200, { exists: true }) : error(404, "This secret was already opened or has expired");

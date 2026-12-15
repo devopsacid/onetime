@@ -181,7 +181,8 @@ export function createApp({
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const { request, body } = webRequest(req, url, maxBlobBytes);
-    const isUpload = req.method === "POST" && url.pathname === "/api/secrets";
+    // POST /api/secrets and PUT /api/secrets/<id> (short secrets) both carry a body of up to a blob.
+    const isUpload = (req.method === "POST" && url.pathname === "/api/secrets") || (req.method === "PUT" && /^\/api\/secrets\/[^/]+$/.test(url.pathname));
     let response: Response;
     if (isUpload && uploads >= maxUploads) {
       // Refused before anything is read; the unread body is drained below like for a 413.

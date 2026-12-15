@@ -24,6 +24,7 @@ function capturingStore(): { store: SecretStore; blobs: Array<Uint8Array<ArrayBu
         blobs.push(blob);
         return true;
       },
+      insertNewIfBelowCap: async () => "stored",
       take: async () => null,
       exists: async () => false,
       purgeExpired: async () => {},

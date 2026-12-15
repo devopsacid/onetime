@@ -83,9 +83,16 @@ export function openSqliteStore(path: string, migrations: Migration[]): SqliteSt
   const insert = lazy(
     "INSERT INTO secrets (id, blob, expires_at) SELECT ?1, ?2, ?3 WHERE (SELECT stored < ?4 AND bytes + length(?2) <= ?5 FROM stats WHERE id = 1)",
   );
+  const insertNew = lazy(
+    "INSERT INTO secrets (id, blob, expires_at, client_id) SELECT ?1, ?2, ?3, 1 WHERE (SELECT stored < ?4 AND bytes + length(?2) <= ?5 FROM stats WHERE id = 1) AND NOT EXISTS (SELECT 1 FROM burnt WHERE id = ?1 AND until > ?6) ON CONFLICT (id) DO NOTHING",
+  );
+  const why = lazy(
+    "SELECT (SELECT COUNT(*) FROM stats WHERE id = 1) AS counter, (SELECT COUNT(*) FROM secrets WHERE id = ?1) + (SELECT COUNT(*) FROM burnt WHERE id = ?1 AND until > ?2) AS taken",
+  );
   const take = lazy("DELETE FROM secrets WHERE id = ? AND expires_at > ? RETURNING blob");
   const exists = lazy("SELECT 1 AS found FROM secrets WHERE id = ? AND expires_at > ?");
   const purge = lazy("DELETE FROM secrets WHERE expires_at <= ?");
+  const purgeBurnt = lazy("DELETE FROM burnt WHERE until <= ?");
   const counter = lazy("SELECT 1 AS found FROM stats WHERE id = 1");
   let closed = false;
 
@@ -96,6 +103,12 @@ export function openSqliteStore(path: string, migrations: Migration[]): SqliteSt
       // Refused: full, or the counter row is missing (the subquery is then NULL). One cheap read tells them apart.
       if (counter().get() === undefined) throw new CounterMissingError();
       return false;
+    },
+    async insertNewIfBelowCap(id, blob, expiresAt, now, maxStored, maxBytes) {
+      if (Number(insertNew().run(id, blob, expiresAt, maxStored, maxBytes, now).changes) !== 0) return "stored";
+      const row = why().get(id, now) as { counter: number; taken: number };
+      if (row.counter === 0) throw new CounterMissingError();
+      return row.taken > 0 ? "taken" : "full";
     },
     async take(id, now) {
       const row = take().get(id, now) as { blob: unknown } | undefined;
@@ -109,6 +122,7 @@ export function openSqliteStore(path: string, migrations: Migration[]): SqliteSt
       // purge waits one turn of the event loop: the response is written first, then the rows go.
       await new Promise<void>((resolve) => setImmediate(resolve));
       purge().run(now);
+      purgeBurnt().run(now);
     },
     async ping() {
       // The counter row is part of health: without it every create would fail.

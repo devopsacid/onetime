@@ -22,6 +22,25 @@ export function d1Store(db: D1Database): SecretStore {
       if ((await db.prepare("SELECT 1 AS found FROM stats WHERE id = 1").first()) === null) throw new CounterMissingError();
       return false;
     },
+    async insertNewIfBelowCap(id, blob, expiresAt, now, maxStored, maxBytes) {
+      // One statement: both caps, the tombstones and the insert. ON CONFLICT keeps a stored row (live or expired, not yet purged) as it is.
+      const result = await db
+        .prepare(
+          "INSERT INTO secrets (id, blob, expires_at, client_id) SELECT ?1, ?2, ?3, 1 WHERE (SELECT stored < ?4 AND bytes + length(?2) <= ?5 FROM stats WHERE id = 1) AND NOT EXISTS (SELECT 1 FROM burnt WHERE id = ?1 AND until > ?6) ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(id, blob.buffer, expiresAt, maxStored, maxBytes, now)
+        .run();
+      if (result.meta.changes !== 0) return "stored";
+      // Refused: one read says why (a race can only mislabel the refusal).
+      const why = await db
+        .prepare(
+          "SELECT (SELECT COUNT(*) FROM stats WHERE id = 1) AS counter, (SELECT COUNT(*) FROM secrets WHERE id = ?1) + (SELECT COUNT(*) FROM burnt WHERE id = ?1 AND until > ?2) AS taken",
+        )
+        .bind(id, now)
+        .first<{ counter: number; taken: number }>();
+      if (why === null || why.counter === 0) throw new CounterMissingError();
+      return why.taken > 0 ? "taken" : "full";
+    },
     async take(id, now) {
       // One statement reads and deletes, so only one caller can get the row.
       const row = await db
@@ -36,6 +55,7 @@ export function d1Store(db: D1Database): SecretStore {
     },
     async purgeExpired(now) {
       await db.prepare("DELETE FROM secrets WHERE expires_at <= ?").bind(now).run();
+      await db.prepare("DELETE FROM burnt WHERE until <= ?").bind(now).run();
     },
   };
 }

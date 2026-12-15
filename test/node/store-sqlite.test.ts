@@ -268,7 +268,7 @@ describe("migrations", () => {
   it("seeds stats.stored from the rows of a version-1 database and keeps it exact with triggers", async () => {
     const dbPath = join(dir.path, "seed.db");
     const all = migrations();
-    expect(all.map((m) => m.name)).toEqual(["0001_init.sql", "0002_counter.sql", "0003_bytes.sql"]);
+    expect(all.map((m) => m.name)).toEqual(["0001_init.sql", "0002_counter.sql", "0003_bytes.sql", "0004_short.sql"]);
     const v1 = openSqliteStore(dbPath, all.slice(0, 1));
     for (let i = 0; i < 7; i++) v1.db.prepare("INSERT INTO secrets (id, blob, expires_at) VALUES (?, ?, ?)").run(`id${i}`, new Uint8Array(40), i < 3 ? 1 : 9_000_000_000_000);
     expect(v1.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 1 });
@@ -279,7 +279,7 @@ describe("migrations", () => {
     // Expired-but-unpurged rows count: the counter is the number of stored rows.
     expect(v2.db.prepare("SELECT stored FROM stats WHERE id = 1").get()).toEqual({ stored: 7 });
 
-    await v2.purgeExpired(2);
+    v2.db.prepare("DELETE FROM secrets WHERE expires_at <= ?").run(2); // an old schema has no burnt table, so not purgeExpired
     expect(v2.db.prepare("SELECT stored FROM stats WHERE id = 1").get()).toEqual({ stored: 4 });
     expect(await v2.take("id5", 2)).not.toBeNull();
     expect(v2.db.prepare("SELECT stored FROM stats WHERE id = 1").get()).toEqual({ stored: 3 });
@@ -306,7 +306,7 @@ describe("migrations", () => {
     const triggers = (v3.db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
     expect(triggers).toEqual(["secrets_stats_delete", "secrets_stats_insert"]);
 
-    await v3.purgeExpired(2); // removes the 40 and 300 byte rows
+    v3.db.prepare("DELETE FROM secrets WHERE expires_at <= ?").run(2); // removes the 40 and 300 byte rows
     expect(v3.db.prepare("SELECT stored, bytes FROM stats WHERE id = 1").get()).toEqual({ stored: 3, bytes: total - 340 });
     expect(await v3.take("id3", 2)).toHaveLength(70_000);
     expect(v3.db.prepare("SELECT stored, bytes FROM stats WHERE id = 1").get()).toEqual({ stored: 2, bytes: 16_418 + 5 });
