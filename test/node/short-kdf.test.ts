@@ -1,6 +1,7 @@
-import { hkdfSync, pbkdf2Sync } from "node:crypto";
+import { createCipheriv, hkdfSync, pbkdf2Sync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { toBase64Url } from "../../src/web/base64url";
+import { createCodec } from "../../src/web/crypto";
 import { codeBytes, deriveFromCode } from "../../src/web/short-code";
 
 // ---- An independent implementation of docs/plans/short-links.md decision 3, node:crypto only. ----
@@ -60,5 +61,25 @@ describe("short-code key derivation (600,000 iterations)", () => {
   it("refuses a nonsense iteration count", async () => {
     await expect(deriveFromCode("k7mq-x2fp-9dtw", { pbkdf2Iterations: 0 })).rejects.toThrow();
     await expect(deriveFromCode("k7mq-x2fp-9dtw", { pbkdf2Iterations: 1.5 })).rejects.toThrow();
+  });
+});
+
+describe("the derived key opens an ordinary v2 blob", () => {
+  // Fixed IV and plaintext under K_link of the plan's third vector, built by hand: header [2, 0] as AAD, block of 256 bytes.
+  it("a blob made by the reference with K_link opens through the unchanged v2 codec", async () => {
+    const kLink = Buffer.from(VECTORS[2]!.key, "base64url");
+    const key = hkdf(kLink, "onetime v2 key", 32);
+    const inner = Buffer.alloc(256);
+    inner.writeUInt32BE(14, 0);
+    inner.write("short link ok!", 4, "utf8");
+    const iv = Buffer.alloc(12, 7);
+    const header = Buffer.from([2, 0]);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(header);
+    const body = Buffer.concat([cipher.update(inner), cipher.final()]);
+    const blob = new Uint8Array(Buffer.concat([header, iv, body, cipher.getAuthTag()]));
+    expect(blob.length).toBe(286);
+    const codec = createCodec();
+    expect(await codec.decryptSecret(blob, { key: VECTORS[2]!.key, format: 2, passphrase: false, file: false })).toBe("short link ok!");
   });
 });

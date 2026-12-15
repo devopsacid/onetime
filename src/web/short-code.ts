@@ -1,3 +1,5 @@
+import { toBase64Url } from "./base64url";
+
 /**
  * The short-link code (docs/plans/short-links.md, decision 1): 12 symbols of a 32-symbol alphabet = 60 bits, shown as
  * `xxxx-xxxx-xxxx`. DOM-free. The key derivation from a code lives further down in this module.
@@ -54,4 +56,52 @@ export function codeBytes(code: string): Uint8Array<ArrayBuffer> {
     value >>= 8n;
   }
   return out;
+}
+
+/** Same count as blob v2's passphrase step (PBKDF2_ITERATIONS in crypto.ts); kept separate so this module stays free of the codec. */
+export const CODE_PBKDF2_ITERATIONS = 600_000;
+
+const NO_SALT = new ArrayBuffer(0);
+const SALT = new TextEncoder().encode("onetime short v1");
+
+/** What a code names: the server ids of its two variants and the link key for the unchanged blob v2 codec. */
+export interface DerivedCode {
+  /** Id of a secret without a passphrase (base64url, 22 characters = `ID_PATTERN`). */
+  id: string;
+  /** Id of a secret with a passphrase. */
+  idPassphrase: string;
+  /** The link key K_link (base64url, 43 characters = `KEY_PATTERN`) for `createCodec` / `encryptSecret`'s `linkKey`. */
+  key: string;
+}
+
+/**
+ * The slow step (docs/plans/short-links.md, decision 3), browser and CLI only; makes no network request.
+ * `S = PBKDF2-SHA-256(code bytes, "onetime short v1", 600,000)`, then HKDF-SHA-256 (empty salt) with the info strings
+ * "onetime short v1 id" / "… id passphrase" (128 bits each) and "… key" (256 bits). `pbkdf2Iterations` is a test hook
+ * (workerd refuses high counts); production code never sets it.
+ */
+export async function deriveFromCode(code: string, opts: { pbkdf2Iterations?: number } = {}): Promise<DerivedCode> {
+  const iterations = opts.pbkdf2Iterations ?? CODE_PBKDF2_ITERATIONS;
+  if (!Number.isSafeInteger(iterations) || iterations < 1) throw new Error("Invalid iteration count");
+  const password = codeBytes(code);
+  let s: Uint8Array<ArrayBuffer> | undefined;
+  try {
+    const base = await crypto.subtle.importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
+    s = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: SALT, iterations }, base, 256));
+    const hkdfKey = await crypto.subtle.importKey("raw", s, "HKDF", false, ["deriveBits"]);
+    const bits = async (info: string, length: number) =>
+      toBase64Url(
+        new Uint8Array(
+          await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: NO_SALT, info: new TextEncoder().encode(info) }, hkdfKey, length),
+        ),
+      );
+    return {
+      id: await bits("onetime short v1 id", 128),
+      idPassphrase: await bits("onetime short v1 id passphrase", 128),
+      key: await bits("onetime short v1 key", 256),
+    };
+  } finally {
+    password.fill(0);
+    s?.fill(0);
+  }
 }
