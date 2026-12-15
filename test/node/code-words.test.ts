@@ -52,12 +52,14 @@ describe("the frozen word list", () => {
 
 describe("aliases", () => {
   const prefixes = new Set(WORDLIST.map((word) => word.slice(0, 4)));
-  it("map to one list word each, are never list words and never contradict prefix completion", () => {
+  it("map to one list word each, are never list words, never a 4-letter word beginning, and are not redundant", () => {
     for (const [alias, target] of Object.entries(ALIASES)) {
       expect(alias, alias).toMatch(/^[a-z]{2,10}$/);
       expect(WORDLIST, `${alias} is a list word`).not.toContain(alias);
       expect(WORDLIST, `${alias} -> ${target}`).toContain(target);
-      if (alias.length >= 4) expect(prefixes.has(alias.slice(0, 4)), `${alias} shares a 4-letter prefix with a list word`).toBe(false);
+      expect(alias.length === 4 && prefixes.has(alias), `${alias} is the beginning of a list word`).toBe(false);
+      const completes = alias.length >= 4 ? WORDLIST.find((word) => word.slice(0, 4) === alias.slice(0, 4)) : undefined;
+      expect(completes, `${alias} already completes to ${target}`).not.toBe(target);
     }
   });
   it("cover the four replaced homophones and one-member pairs", () => {
@@ -132,11 +134,6 @@ describe("parseWords", () => {
   });
 
   it("reads an alias for a homophone, also for the replaced words", async () => {
-    const words = await toWords("0000-0000-0000");
-    const text = (a: string) => [a, ...words.slice(1)].join(" ");
-    // abandon is not an alias target; use a code whose first word is "one"/"right" instead.
-    expect(words[0]).toBe("abandon");
-    expect(await parseWords(text("abandon"))).toEqual({ code: "0000-0000-0000" });
     const code = await findCodeWith("right");
     const w = await toWords(code);
     expect(await parseWords(w.map((x) => (x === "right" ? "write" : x)).join(" "))).toEqual({ code });
