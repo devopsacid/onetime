@@ -3,7 +3,7 @@ import { KEY_PATTERN, MAX_SECRET_BYTES } from "../src/shared/limits";
 import { fromBase64Url, toBase64Url } from "../src/web/base64url";
 import { SecretTooLargeError, WRITE_FORMAT, createCodec, decryptSecret, encryptSecret } from "../src/web/crypto";
 import { CHARSETS, generatePassword, generateToken, generateUuid, randomInt } from "../src/web/generate";
-import { buildLink, parseFragment } from "../src/web/link";
+import { buildLink, buildShortLink, parseFragment, parseShortFragment } from "../src/web/link";
 import { ApiError, createSecret } from "../src/web/api";
 import { lowerTtlSelection, pickTtlOption } from "../src/web/ttl";
 
@@ -316,5 +316,74 @@ describe("FORMAT_PATTERN", () => {
     expect(v2Pattern.test("2f")).toBe(false);
     expect(v2Pattern.test("2fp")).toBe(false);
     expect(v2Pattern.test("2p")).toBe(true);
+  });
+});
+
+describe("short links (#s.<code>)", () => {
+  const code = "k7mq-x2fp-9dtw";
+  const words = "okay-episode-pen-uncle-resemble-total";
+  const chars = { code, spelling: "chars" } as const;
+
+  it("buildShortLink writes the canonical character spelling after #s.", () => {
+    expect(buildShortLink("https://onetimepass.pages.dev", code)).toBe(`https://onetimepass.pages.dev/#s.${code}`);
+    expect(buildShortLink("https://x.example", "k7mqx2fp9dtw")).toBe("https://x.example/#s.k7mq-x2fp-9dtw");
+    expect(() => buildShortLink("https://x.example", "k7mq-x2fp")).toThrow();
+  });
+
+  it.each([
+    ["with #", `#s.${code}`],
+    ["without #", `s.${code}`],
+    ["capital S", `#S.${code}`],
+    ["upper case code", "#s.K7MQ-X2FP-9DTW"],
+    ["no hyphens", "#s.k7mqx2fp9dtw"],
+    ["underscores", "#s.k7mq_x2fp_9dtw"],
+    ["percent-encoded hyphens and spaces", "#s.k7mq%2Dx2fp%209dtw"],
+  ])("reads the character spelling: %s", async (_name, hash) => {
+    expect(await parseShortFragment(hash)).toEqual(chars);
+  });
+
+  it("maps look-alike characters", async () => {
+    expect(await parseShortFragment("#s.oooo-iiii-llll")).toEqual({ code: "0000-1111-1111", spelling: "chars" });
+  });
+
+  it.each([
+    ["hyphens", `#s.${words}`],
+    ["dots", "#s.okay.episode.pen.uncle.resemble.total"],
+    ["percent-encoded spaces", "#s.okay%20episode%20pen%20uncle%20resemble%20total"],
+    ["upper case", `#S.${words.toUpperCase()}`],
+    ["prefix completion", "#s.okay-epis-pen-uncl-resem-total"],
+  ])("reads the word spelling: %s", async (_name, hash) => {
+    expect(await parseShortFragment(hash)).toEqual({ code, spelling: "words" });
+  });
+
+  it("returns null for fragments that are not short links", async () => {
+    const id = "A".repeat(22);
+    const key = "B".repeat(43);
+    for (const hash of ["", "#", `#${id}.${key}`, `#2.${id}.${key}`, `#2fp.${id}.${key}`, "#s", "#sx.k7mq-x2fp-9dtw", "#k7mq-x2fp-9dtw", "#something"]) {
+      expect(await parseShortFragment(hash), hash).toBeNull();
+    }
+  });
+
+  it("returns invalid for a bad spelling after s.", async () => {
+    for (const hash of [
+      "#s.",
+      "#s.k7mq-x2fp-9dt",
+      "#s.k7mq-x2fp-9dtwz",
+      "#s.k7mq-x2fp-9dtu",
+      "#s.k7mq-x2fp-9dt%",
+      "#s.%zz",
+      "#s.okay-episode-pen-uncle-resemble",
+      "#s.okay-episode-xyzzy-uncle-resemble-total",
+      "#s.okay-episode-pen-uncle-resemble-woman", // all words known, check fails
+      `#s.${"A".repeat(22)}.${"B".repeat(43)}`,
+    ]) {
+      expect(await parseShortFragment(hash), hash).toBe("invalid");
+    }
+  });
+
+  it("leaves parseFragment unchanged: every short form is invalid there", () => {
+    for (const hash of [`#s.${code}`, `s.${code}`, "#s.k7mqx2fp9dtw", `#s.${words}`, "#s.okay.episode.pen.uncle.resemble.total", "#S.k7mq-x2fp-9dtw"]) {
+      expect(parseFragment(hash), hash).toBe("invalid");
+    }
   });
 });
