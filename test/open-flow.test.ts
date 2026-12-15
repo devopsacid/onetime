@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, BodyReadError } from "../src/web/api";
 import { createCodec } from "../src/web/crypto";
 import { createLatestGuard } from "../src/web/latest";
-import { NO_MATCH_TEXT, WORDLIST_FAILED_TEXT, codeProblemText, lookUpCode, readCode, openSecret, openSecretGuarded, type LookupDeps, type OpenDeps, type OpenPhase } from "../src/web/open-flow";
+import { NO_MATCH_TEXT, WORDLIST_FAILED_TEXT, codeProblemText, lookUpCode, reportIdOf, readCode, openSecret, openSecretGuarded, type LookupDeps, type OpenDeps, type OpenPhase } from "../src/web/open-flow";
 import { deriveFromCode } from "../src/web/short-code";
 import { passphraseProblemText, planCreate, passphraseCreateEnabled } from "../src/web/passphrase-ui";
 
@@ -277,5 +277,22 @@ describe("readCode (a failed word-list load)", () => {
     expect(WORDLIST_FAILED_TEXT).toMatch(/word list could not be loaded/);
     expect(WORDLIST_FAILED_TEXT).toMatch(/12-character code/);
     expect(WORDLIST_FAILED_TEXT).toMatch(/reload/i);
+  });
+});
+
+describe("reportIdOf (the id an abuse reporter can name instead of the code)", () => {
+  it("is the id of the variant that was found, derived locally", async () => {
+    const plain = await lookupSetup("plain");
+    expect(reportIdOf(await lookUpCode(CODE, plain.deps))).toBe(plain.derived.id);
+    const pass = await lookupSetup("pass");
+    expect(reportIdOf(await lookUpCode(CODE, pass.deps))).toBe(pass.derived.idPassphrase);
+    expect(reportIdOf(await lookUpCode(CODE, pass.deps))).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  });
+
+  it("is null when nothing, or not exactly one secret, was found", async () => {
+    expect(reportIdOf(await lookUpCode(CODE, (await lookupSetup("none")).deps))).toBeNull();
+    expect(reportIdOf(await lookUpCode(CODE, (await lookupSetup("both")).deps))).toBeNull();
+    expect(reportIdOf({ kind: "error", error: new Error("x") })).toBeNull();
+    expect(reportIdOf({ kind: "prepare-failed" })).toBeNull();
   });
 });
