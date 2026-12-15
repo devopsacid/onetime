@@ -916,7 +916,7 @@ export function defineApiContract(h: ApiHarness): void {
 
     it("answers 428 without If-None-Match: * and stores nothing", async () => {
       const before = await rowCount();
-      for (const headers of [{}, { "If-None-Match": '"abc"' }, { "If-None-Match": "W/*" }, { "If-Match": "*" }]) {
+      for (const headers of [{}, { "If-None-Match": '"abc"' }, { "If-None-Match": "W/*" }, { "If-Match": "*" }] as Array<Record<string, string>>) {
         const response = await put(newId(), blobOf(64), { match: false, headers });
         expect(response.status, JSON.stringify(headers)).toBe(428);
         expect(((await response.json()) as { error: string }).error).toBeTruthy();
