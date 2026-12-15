@@ -1,7 +1,7 @@
 import { FORMAT_MAX_BLOB_BYTES, HOSTED_LIMITS, MAX_SECRET_BYTES, type ServerLimits } from "../shared/limits";
-import { lowerTtlSelection } from "./ttl";
+import { lowerTtlSelection, pickTtlOption } from "./ttl";
 import { whenActivated } from "./activation";
-import { ApiError, LIMITS_VIEW_URL, createSecret, fetchLimits, revealSecret, secretExists } from "./api";
+import { ApiError, LIMITS_VIEW_URL, createSecret, createShortSecret, fetchLimits, revealSecret, secretExists } from "./api";
 import { kindFor } from "../shared/usage";
 import { SecretTooLargeError, WRITE_FILES, WRITE_FORMAT, deriveKey, encryptFile, encryptSecret, openPayload } from "./crypto";
 import { createDownload, type Download } from "./download";
@@ -17,9 +17,12 @@ import {
 } from "./generate";
 import { validatePassphrase } from "./passphrase";
 import { createLatestGuard } from "./latest";
-import { openSecretGuarded } from "./open-flow";
+import { NO_MATCH_TEXT, codeProblemText, lookUpCode, openSecretGuarded } from "./open-flow";
 import { passphraseCreateEnabled, passphraseProblemText, planCreate } from "./passphrase-ui";
-import { buildLink, parseFragment, type SecretLink } from "./link";
+import { buildLink, buildShortLink, parseFragment, parseShortFragment, type SecretLink } from "./link";
+import { spellAloud } from "./phonetic";
+import { createShort, shortTtlValues } from "./short-flow";
+import { deriveFromCode, generateCode, parseCodeInput } from "./short-code";
 import { initThemeToggle } from "./theme-toggle";
 import { purgeLegacyAnalyticsState } from "./ga-cookies";
 
@@ -69,7 +72,9 @@ const ppSecond = el<HTMLInputElement>("pp-second");
 const fileInput = el<HTMLInputElement>("file-input");
 const cancelButton = el<HTMLButtonElement>("create-cancel");
 const modeRadios = [...document.querySelectorAll<HTMLInputElement>('input[name="mode"]')];
+const shortUse = el<HTMLInputElement>("short-use");
 const textTtl = new Map<string, string>();
+let ttlRestricted = false;
 
 // Server limits: the hosted ones until GET /api/limits answers (or when it fails or is invalid).
 let limits: ServerLimits = HOSTED_LIMITS;
@@ -83,26 +88,37 @@ function currentMode(): "text" | "file" {
 
 function syncMode(): void {
   const file = currentMode() === "file";
+  const short = !file && ppTextEnabled && shortUse.checked;
   el("text-field").hidden = file;
   el("generator").hidden = file;
   el("file-field").hidden = !file;
   el("passphrase-create").hidden = !(file || ppTextEnabled);
+  el("short-create").hidden = file || !ppTextEnabled;
+  const allowedTtls = file ? fileTtls() : short ? shortTtlValues(allTtls) : allTtls;
   for (const option of ttlSelect.options) {
-    const allowed = !file || fileTtls().includes(Number(option.value));
+    const allowed = allowedTtls.includes(Number(option.value));
     option.disabled = !allowed;
     option.hidden = !allowed;
   }
-  if (file) {
-    textTtl.set("value", ttlSelect.value);
-    if (!fileTtls().includes(Number(ttlSelect.value))) {
-      const picked = pickFileTtl(fileTtls());
+  const restricted = file || short;
+  if (restricted) {
+    if (!ttlRestricted) textTtl.set("value", ttlSelect.value);
+    if (!allowedTtls.includes(Number(ttlSelect.value))) {
+      const picked = file ? pickFileTtl(fileTtls()) : pickTtlOption(Math.max(...allowedTtls), allowedTtls);
       if (picked !== null) ttlSelect.value = String(picked);
     }
-  } else if (textTtl.has("value")) {
+  } else if (ttlRestricted && textTtl.has("value")) {
     ttlSelect.value = textTtl.get("value")!;
   }
+  ttlRestricted = restricted;
   setError("create-error", null);
 }
+
+shortUse.addEventListener("change", () => {
+  // The word list is a separate chunk: fetch it now so the created view does not wait for it.
+  if (shortUse.checked) void import("./code-words").catch(() => {});
+  syncMode();
+});
 
 if (WRITE_FILES) {
   el("mode-switch").hidden = false;
@@ -235,9 +251,13 @@ el<HTMLFormElement>("create-form").addEventListener("submit", async (event) => {
     return;
   }
 
+  const short = !isFile && ppTextEnabled && shortUse.checked;
   createButton.disabled = true;
   const createLabel = createButton.textContent;
-  if (isFile) {
+  if (short) {
+    createButton.textContent = "Preparing…";
+    announce("Preparing…");
+  } else if (isFile) {
     createButton.textContent = "Encrypting…";
     announce("Encrypting…");
   } else if (plan.passphrase !== undefined) {
@@ -247,6 +267,19 @@ el<HTMLFormElement>("create-form").addEventListener("submit", async (event) => {
   const controller = new AbortController();
   uploadAbort = controller;
   try {
+    if (short) {
+      const made = await createShort(text, plan.passphrase, Number(ttlSelect.value), {
+        generateCode,
+        derive: (code) => deriveFromCode(code),
+        encrypt: (plain, passphrase, linkKey) => encryptSecret(plain, passphrase, { linkKey }),
+        put: (id, blob, ttl, kind) => createShortSecret(id, blob, ttl, kind, controller.signal),
+      });
+      secretInput.value = "";
+      clearPassphraseFields();
+      updateSize();
+      await showCreatedShort(made.code, made.passphrase);
+      return;
+    }
     let made: { blob: Uint8Array<ArrayBuffer>; key: string; format: 1 | 2; passphrase: boolean };
     let fileMade = false;
     if (file) {
@@ -268,6 +301,7 @@ el<HTMLFormElement>("create-form").addEventListener("submit", async (event) => {
     clearPassphraseFields();
     updateSize();
     el<HTMLInputElement>("link").value = buildLink(location.origin, { id, key: made.key, format: made.format, passphrase: made.passphrase, file: fileMade });
+    setCreatedKind(false);
     el("created-pp-hint").hidden = !made.passphrase;
     el("created-check-hint").hidden = !made.passphrase;
     el("created-file").hidden = !file;
@@ -304,6 +338,13 @@ el<HTMLFormElement>("create-form").addEventListener("submit", async (event) => {
       createButton.focus();
       return;
     }
+    if (short && error instanceof ApiError && (error.status === 405 || error.status === 412)) {
+      setError(
+        "create-error",
+        error.status === 405 ? "This server does not offer short links yet. Use a normal link." : "Could not find a free code. Press Create again.",
+      );
+      return;
+    }
     setError(
       "create-error",
       error instanceof SecretTooLargeError
@@ -320,11 +361,63 @@ el<HTMLFormElement>("create-form").addEventListener("submit", async (event) => {
   }
 });
 
+/** The created view shows either the normal link facts or the short code block. */
+function setCreatedKind(short: boolean): void {
+  el("created-short").hidden = !short;
+  el("created-long-fact").hidden = short;
+  el("created-short-fact").hidden = !short;
+  if (short) {
+    el("created-file").hidden = true;
+    el("created-pp-hint").hidden = true;
+    el("created-check-hint").hidden = false;
+  }
+}
+
+function clearShortResult(): void {
+  el<HTMLInputElement>("short-code").value = "";
+  el("short-words").textContent = "";
+  el("short-aloud").replaceChildren();
+  el("short-words-list").replaceChildren();
+}
+
+function fillList(id: string, items: readonly string[]): void {
+  el(id).replaceChildren(
+    ...items.map((text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }),
+  );
+}
+
+async function showCreatedShort(code: string, passphrase: boolean): Promise<void> {
+  setCreatedKind(true);
+  el("created-pp-hint").hidden = !passphrase;
+  el<HTMLInputElement>("link").value = buildShortLink(location.origin, code);
+  el<HTMLInputElement>("short-code").value = code;
+  el("created-host").textContent = location.host;
+  fillList("short-aloud", spellAloud(code));
+  el("created-ttl").textContent = ttlSelect.selectedOptions[0]?.textContent ?? "";
+  try {
+    const { toWords } = await import("./code-words");
+    const words = await toWords(code);
+    el("short-words").textContent = words.join(" · ");
+    fillList("short-words-list", words);
+  } catch {
+    // The word spelling is an extra: the code and the link are enough.
+    el("short-words").textContent = "The words could not be loaded. Use the code.";
+  }
+  show("created");
+}
+
 el("create-another").addEventListener("click", () => {
   el<HTMLInputElement>("link").value = "";
   resetFileInput();
   ppUse.checked = false;
   el("pp-fields").hidden = true;
+  shortUse.checked = false;
+  clearShortResult();
+  syncMode();
   show("create");
   (currentMode() === "file" ? fileInput : secretInput).focus();
 });
@@ -549,13 +642,51 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")
 
 const routeGuard = createLatestGuard();
 
+/** Shows the open view for a secret that is known to exist (the Reveal button comes only from here). */
+function showOpen(parsed: SecretLink, short = false): void {
+  pending = parsed;
+  openPass.value = "";
+  el("open-passphrase").hidden = !parsed.passphrase;
+  el("open-title").textContent = parsed.file
+    ? parsed.passphrase
+      ? "This file is protected by a passphrase"
+      : "Someone sent you a file"
+    : parsed.passphrase
+      ? "This secret is protected by a passphrase"
+      : "Someone shared a secret with you";
+  el("open-lead").textContent = parsed.file
+    ? "The file name and contents are encrypted. You see them after pressing Reveal. It can be downloaded only once: keep this page open until you have saved it."
+    : short
+      ? "The code matches a secret. It can be shown only once. Make sure you are ready to copy it or save it somewhere safe."
+      : "It can be shown only once. Make sure you are ready to copy it or save it somewhere safe.";
+  revealButton.textContent = revealLabel(parsed.file);
+  setError("open-error", null);
+  syncReveal();
+  show("open");
+  if (parsed.passphrase) openPass.focus();
+}
+
+const lookupDeps = { derive: (code: string) => deriveFromCode(code), exists: secretExists };
+const LOOKUP_FAILED = "Could not look up the code. Nothing was used up. Check your connection and try again.";
+
 async function route(): Promise<void> {
   const ticket = routeGuard.next();
   el<HTMLTextAreaElement>("revealed").value = "";
   pending = null;
   releaseFile();
   clearPassphraseFields();
-  const parsed = parseFragment(location.hash);
+  const short = await parseShortFragment(location.hash);
+  if (!routeGuard.isCurrent(ticket)) return;
+  if (short !== null && short !== "invalid") {
+    showGone("Looking up the code…", "This takes a moment. Nothing is used up while the code is looked up.");
+    const found = await lookUpCode(short.code, lookupDeps);
+    if (!routeGuard.isCurrent(ticket)) return;
+    if (found.kind === "found") showOpen(found.link, true);
+    else if (found.kind === "none") showGone("No secret matches this code", NO_MATCH_TEXT);
+    else showGone("Could not look up the code", `${LOOKUP_FAILED} Reload the page to try again.`);
+    return;
+  }
+  const parsed = short === "invalid" ? "invalid" : parseFragment(location.hash);
 
   if (parsed === null) {
     show("create");
@@ -580,25 +711,51 @@ async function route(): Promise<void> {
     // Status check failed (offline?): still offer the button, the reveal call reports the real error.
   }
   if (!routeGuard.isCurrent(ticket)) return;
-  pending = parsed;
-  openPass.value = "";
-  el("open-passphrase").hidden = !parsed.passphrase;
-  el("open-title").textContent = parsed.file
-    ? parsed.passphrase
-      ? "This file is protected by a passphrase"
-      : "Someone sent you a file"
-    : parsed.passphrase
-      ? "This secret is protected by a passphrase"
-      : "Someone shared a secret with you";
-  el("open-lead").textContent = parsed.file
-    ? "The file name and contents are encrypted. You see them after pressing Reveal. It can be downloaded only once: keep this page open until you have saved it."
-    : "It can be shown only once. Make sure you are ready to copy it or save it somewhere safe.";
-  revealButton.textContent = revealLabel(parsed.file);
-  setError("open-error", null);
-  syncReveal();
-  show("open");
-  if (parsed.passphrase) openPass.focus();
+  showOpen(parsed);
 }
+
+// ---------- Have a code? ----------
+// The code stays in memory: it is never written to the address bar or the history, and only the derived id is sent.
+
+const codeInput = el<HTMLInputElement>("code-input");
+const codeSubmit = el<HTMLButtonElement>("code-submit");
+
+el<HTMLFormElement>("code-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  setError("code-error", null);
+  if (codeSubmit.disabled) return;
+  if (codeInput.value.trim() === "") {
+    setError("code-error", "Enter a code first.");
+    codeInput.focus();
+    return;
+  }
+  const parsed = await parseCodeInput(codeInput.value);
+  if ("error" in parsed) {
+    setError("code-error", codeProblemText(parsed));
+    codeInput.focus();
+    return;
+  }
+  const ticket = routeGuard.next();
+  codeSubmit.disabled = true;
+  codeSubmit.textContent = "Looking up…";
+  announce("Looking up the code…");
+  try {
+    const found = await lookUpCode(parsed.code, lookupDeps);
+    if (!routeGuard.isCurrent(ticket)) return;
+    if (found.kind === "found") {
+      codeInput.value = "";
+      showOpen(found.link, true);
+    } else if (found.kind === "none") {
+      setError("code-error", NO_MATCH_TEXT);
+      codeInput.focus();
+    } else {
+      setError("code-error", LOOKUP_FAILED);
+    }
+  } finally {
+    codeSubmit.disabled = false;
+    codeSubmit.textContent = "Open";
+  }
+});
 
 syncGenerator();
 
@@ -611,6 +768,8 @@ function clearSensitive(): void {
   el<HTMLInputElement>("link").value = "";
   secretInput.value = "";
   openPass.value = "";
+  codeInput.value = "";
+  clearShortResult();
   clearPassphraseFields();
 }
 window.addEventListener("pagehide", clearSensitive);
