@@ -8,6 +8,14 @@
 // POST <origin>/api/secrets/<id>/reveal, which deletes the row, and throws the answer away (it is encrypted anyway).
 // Prints `deleted` (200) or `not stored` (404). Exit codes: 0 either answer, 2 usage, 5 network or server error.
 // It works for the hosted site and any self-hosted instance. Never open a reported link with its key.
+//
+// Short links (docs/plans/short-links.md): `s.<code>`, `#s.<code>`, a link with `#s.<code>` or a bare 12-character code
+// (xxxx-xxxx-xxxx, any case, o/i/l read as 0/1/1) are turned into the two ids a code names (without and with a passphrase,
+// PBKDF2 600,000 rounds then HKDF, as src/web/short-code.ts) and only those ids are sent, one reveal each. The code is also
+// the key, so it is never printed or sent, and the blob is never fetched or opened (the answer is thrown away). The 6-word
+// spelling is not supported here: ask the reporter for the character spelling. Prints `deleted` if either id was stored.
+
+import { hkdfSync, pbkdf2Sync } from "node:crypto";
 
 // Same pattern as ID_PATTERN in src/shared/limits.ts (a test keeps them equal).
 const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -38,6 +46,59 @@ function extractId(input) {
   return ID_PATTERN.test(id) ? id : null;
 }
 
+const CODE_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+
+/** The 12 symbols of a code in the character spelling, or null. */
+function normalizeCode(text) {
+  const symbols = text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/%20/g, "")
+    .replace(/[-_\s]/g, "")
+    .replace(/o/g, "0")
+    .replace(/[il]/g, "1");
+  return symbols.length === 12 && [...symbols].every((ch) => CODE_ALPHABET.includes(ch)) ? symbols : null;
+}
+
+/** The two ids a code names, derived locally: without and with a passphrase. */
+function idsOfCode(symbols) {
+  let value = 0n;
+  for (const ch of symbols) value = (value << 5n) | BigInt(CODE_ALPHABET.indexOf(ch));
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64BE(value);
+  const secret = pbkdf2Sync(bytes, Buffer.from("onetime short v1", "ascii"), 600000, 32, "sha256");
+  const id = (info) => Buffer.from(hkdfSync("sha256", secret, Buffer.alloc(0), Buffer.from(info, "ascii"), 16)).toString("base64url");
+  return [id("onetime short v1 id"), id("onetime short v1 id passphrase")];
+}
+
+/** `{ ids }` for a short code in a link, `s.` form or bare; null if the input is not one; exits 2 for an `s.` form that cannot be read. */
+function extractCodeIds(input) {
+  let fragment = input.trim();
+  const hasScheme = fragment.includes("://");
+  if (hasScheme) {
+    try {
+      fragment = new URL(fragment).hash;
+    } catch {
+      return null;
+    }
+  }
+  fragment = fragment.replace(/^#/, "");
+  const prefixed = /^s\./i.test(fragment);
+  if (!prefixed && (hasScheme || extractId(input) !== null)) return null;
+  let text = prefixed ? fragment.slice(2) : fragment;
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // keep the text as it is
+  }
+  const symbols = normalizeCode(text);
+  if (symbols === null) {
+    if (prefixed) usage("that short link has no code of 12 characters (xxxx-xxxx-xxxx); the word spelling is not supported here, use the character spelling");
+    return null;
+  }
+  return idsOfCode(symbols);
+}
+
 const [originArg, input, ...rest] = process.argv.slice(2);
 if (originArg === undefined || input === undefined || rest.length > 0) usage("expected an origin and an id or link");
 
@@ -51,22 +112,30 @@ try {
   usage("the origin must be an https URL (http only for localhost and 127.0.0.1)");
 }
 
-const id = extractId(input);
-if (id === null) usage("that is not a secret id or link");
+const codeIds = extractCodeIds(input);
+const id = codeIds === null ? extractId(input) : null;
+if (codeIds === null && id === null) usage("that is not a secret id or link");
 
-try {
-  const response = await fetch(`${origin}/api/secrets/${id}/reveal`, {
+/** Deletes one id; returns the HTTP status and throws the body away. */
+async function burn(target) {
+  const response = await fetch(`${origin}/api/secrets/${target}/reveal`, {
     method: "POST",
     redirect: "manual",
     signal: AbortSignal.timeout(20_000),
   });
   await response.body?.cancel().catch(() => {});
-  if (response.status === 200) console.log("deleted");
-  else if (response.status === 404) console.log("not stored");
-  else {
-    console.error(`burn-id: the server answered ${response.status}`);
+  return response.status;
+}
+
+try {
+  const statuses = [];
+  for (const target of codeIds ?? [id]) statuses.push(await burn(target));
+  const other = statuses.find((status) => status !== 200 && status !== 404);
+  if (other !== undefined) {
+    console.error(`burn-id: the server answered ${other}`);
     process.exit(5);
   }
+  console.log(statuses.includes(200) ? "deleted" : "not stored");
 } catch {
   console.error("burn-id: could not reach the server");
   process.exit(5);

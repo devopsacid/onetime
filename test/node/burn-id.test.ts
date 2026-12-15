@@ -192,11 +192,11 @@ describe("tools/burn-id.mjs", () => {
       ["a code in capitals with spaces", "K7MQ X2FP 9DTW"],
       ["s.<code>", `s.${CODE}`],
       ["#s.<code>", `#s.${CODE}`],
-      ["a link", `${origin}/#s.${CODE}`],
-      ["a link with a percent-encoded hyphen", `${origin}/#s.k7mq%2Dx2fp-9dtw`],
+      ["a link", () => `${origin}/#s.${CODE}`],
+      ["a link with a percent-encoded hyphen", () => `${origin}/#s.k7mq%2Dx2fp-9dtw`],
     ])("takes %s: derives both ids locally and deletes the secret under either", async (_label, input) => {
       await put(PLAIN_ID);
-      const r = await run([origin, input]);
+      const r = await run([origin, typeof input === "function" ? input() : input]);
       expect(r).toEqual({ code: 0, out: "deleted\n", err: "" });
       expect(rows()).toBe(0);
       expect(revealCalls()).toEqual([
