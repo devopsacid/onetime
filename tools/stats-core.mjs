@@ -116,7 +116,7 @@ export function format(rows, how) {
   return lines.map((l) => l.map((c, i) => (i === 0 ? c.padEnd(widths[i]) : c.padStart(widths[i]))).join("  ")).join("\n");
 }
 
-async function readCapped(response) {
+export async function readCapped(response) {
   const declared = response.headers.get("content-length");
   if (declared !== null && Number(declared) > MAX_REPLY_BYTES) {
     await response.body?.cancel().catch(() => {});

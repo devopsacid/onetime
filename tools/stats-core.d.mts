@@ -16,3 +16,4 @@ export function parseReply(text: string): { day: string; event: string; label: s
 export function tabulate(rows: { day: string; event: string; label: string; n: number }[], days: number, now?: Date): DayRow[];
 export function format(rows: DayRow[], how: "table" | "tsv"): string;
 export function fetchStats(opts: { env: Record<string, string | undefined>; days: number; fetch?: typeof fetch; now?: Date }): Promise<DayRow[]>;
+export function readCapped(response: Response): Promise<string>;
