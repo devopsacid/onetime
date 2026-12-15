@@ -87,7 +87,7 @@ describe("codeBytes", () => {
     expect(hex("k7mqx2fp9dtw")).toBe("099e97e89f64b75c");
   });
   it("makes the first symbol the most significant", () => {
-    expect(Buffer.from(codeBytes("1000-0000-0000")).toString("hex")).toBe("0100000000000000");
+    expect(Buffer.from(codeBytes("1000-0000-0000")).toString("hex")).toBe("0080000000000000");
     expect(Buffer.from(codeBytes("0000-0000-0001")).toString("hex")).toBe("0000000000000001");
   });
   it("returns 8 bytes with the top 4 bits zero for any code", () => {
