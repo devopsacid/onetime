@@ -154,17 +154,27 @@ export function createCodec(opts: { pbkdf2Iterations?: number; writeFormat?: 1 |
 
   /**
    * Encrypts with a fresh random link key. Returns the blob for the server and the key, which
-   * must stay in the link. A passphrase needs format 2.
+   * must stay in the link. A passphrase needs format 2. `opts.linkKey` supplies the key instead (short links derive it from
+   * their code, see short-code.ts): it must be the canonical base64url of 32 bytes and needs format 2; the blob is an
+   * ordinary v2 text blob.
    */
   async function encryptSecret(
     text: string,
     passphrase?: string,
+    opts: { linkKey?: string } = {},
   ): Promise<{ blob: Uint8Array<ArrayBuffer>; key: string; format: 1 | 2; passphrase: boolean; file: false }> {
     const plain = new TextEncoder().encode(text);
     if (plain.byteLength > MAX_SECRET_BYTES) throw new SecretTooLargeError();
     if (passphrase !== undefined && writeFormat !== 2) throw new Error("A passphrase needs format 2");
 
-    const key = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    let key: string;
+    if (opts.linkKey === undefined) {
+      key = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    } else {
+      if (writeFormat !== 2) throw new Error("A given link key needs format 2");
+      if (!KEY_PATTERN.test(opts.linkKey) || toBase64Url(fromBase64Url(opts.linkKey)) !== opts.linkKey) throw new Error("Invalid key");
+      key = opts.linkKey;
+    }
     const link: LinkKey = { key, format: writeFormat, passphrase: passphrase !== undefined, file: false };
     const aesKey = await deriveKey(link, passphrase);
     const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
