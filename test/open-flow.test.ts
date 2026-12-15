@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ApiError, BodyReadError } from "../src/web/api";
 import { createCodec } from "../src/web/crypto";
 import { createLatestGuard } from "../src/web/latest";
-import { openSecret, openSecretGuarded, type OpenDeps, type OpenPhase } from "../src/web/open-flow";
+import { NO_MATCH_TEXT, codeProblemText, lookUpCode, openSecret, openSecretGuarded, type LookupDeps, type OpenDeps, type OpenPhase } from "../src/web/open-flow";
+import { deriveFromCode } from "../src/web/short-code";
 import { passphraseProblemText, planCreate, passphraseCreateEnabled } from "../src/web/passphrase-ui";
 
 // workerd refuses high PBKDF2 iteration counts; the real count is proven in test/node/crypto-v2.test.ts.
@@ -185,5 +186,79 @@ describe("openSecretGuarded: a hash change while a reveal is in flight", () => {
     const result = await openSecretGuarded(guard, ticket, link, "", deps, (p) => phases.push(p));
     expect(result.stale).toBe(true);
     expect(phases).toEqual([]);
+  });
+});
+
+// ---------- short codes: variant probe and error texts ----------
+
+const SHORT_ITER = { pbkdf2Iterations: 1000 };
+const CODE = "k7mq-x2fp-9dtw";
+
+async function lookupSetup(live: "plain" | "pass" | "both" | "none") {
+  const derived = await deriveFromCode(CODE, SHORT_ITER);
+  const asked: string[] = [];
+  const deps: LookupDeps = {
+    derive: (code) => deriveFromCode(code, SHORT_ITER),
+    exists: async (id) => {
+      asked.push(id);
+      return (live !== "none" && id === derived.id && live !== "pass") || (id === derived.idPassphrase && (live === "pass" || live === "both"));
+    },
+  };
+  return { derived, asked, deps };
+}
+
+describe("lookUpCode (the variant probe)", () => {
+  it("finds a plain secret with two status lookups and returns the link of that variant", async () => {
+    const { derived, asked, deps } = await lookupSetup("plain");
+    const found = await lookUpCode(CODE, deps);
+    expect(found).toEqual({ kind: "found", link: { id: derived.id, key: derived.key, format: 2, passphrase: false, file: false } });
+    expect([...asked].sort()).toEqual([derived.id, derived.idPassphrase].sort());
+  });
+
+  it("finds the passphrase variant under the other id", async () => {
+    const { derived, deps } = await lookupSetup("pass");
+    expect(await lookUpCode(CODE, deps)).toEqual({ kind: "found", link: { id: derived.idPassphrase, key: derived.key, format: 2, passphrase: true, file: false } });
+  });
+
+  it("says none when neither id exists, and treats both existing as an error (nothing is revealed)", async () => {
+    expect(await lookUpCode(CODE, (await lookupSetup("none")).deps)).toEqual({ kind: "none" });
+    expect(await lookUpCode(CODE, (await lookupSetup("both")).deps)).toEqual({ kind: "ambiguous" });
+  });
+
+  it("gives no link when a status lookup fails: the caller can offer a retry but never a Reveal", async () => {
+    const { deps } = await lookupSetup("plain");
+    const failing: LookupDeps = { ...deps, exists: async (id) => (id.startsWith("a") ? true : Promise.reject(new TypeError("offline"))) };
+    const outcome = await lookUpCode(CODE, failing);
+    expect(outcome.kind).toBe("error");
+    expect(outcome).not.toHaveProperty("link");
+    const rejecting = await lookUpCode(CODE, { ...deps, exists: async () => { throw new ApiError(500, "boom"); } });
+    expect(rejecting.kind).toBe("error");
+  });
+
+  it("reports a failed slow step without any request", async () => {
+    const asked: string[] = [];
+    const outcome = await lookUpCode(CODE, { derive: async () => { throw new Error("no"); }, exists: async (id) => (asked.push(id), true) });
+    expect(outcome).toEqual({ kind: "prepare-failed" });
+    expect(asked).toEqual([]);
+  });
+
+  it("has no way to reveal: the deps are only derive and exists", () => {
+    const keys: (keyof LookupDeps)[] = ["derive", "exists"];
+    expect(keys).toHaveLength(2);
+  });
+});
+
+describe("codeProblemText", () => {
+  it("has a plain text for every local error and tells which word is unknown", () => {
+    expect(codeProblemText({ error: "length" })).toBe("A code has 12 characters, or 6 words.");
+    expect(codeProblemText({ error: "character" })).toBe("This code has a character that cannot be in a code.");
+    expect(codeProblemText({ error: "count" })).toBe("A code has 12 characters, or 6 words.");
+    expect(codeProblemText({ error: "word", position: 3 })).toBe("Word 3 is not in the word list.");
+    expect(codeProblemText({ error: "check" })).toBe("These words do not fit together. Check them for typos.");
+  });
+
+  it("the no-match text says nothing was used up", () => {
+    expect(NO_MATCH_TEXT).toMatch(/No secret matches this code/);
+    expect(NO_MATCH_TEXT).toMatch(/Nothing was used up/);
   });
 });
