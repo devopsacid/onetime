@@ -387,3 +387,50 @@ describe("short links (#s.<code>)", () => {
     }
   });
 });
+
+describe("encryptSecret with a given link key (short links)", () => {
+  const codec = createCodec({ writeFormat: 2, pbkdf2Iterations: 1000 });
+  const linkKey = toBase64Url(Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1));
+
+  it("uses the given key and the blob opens through the normal v2 path", async () => {
+    const made = await codec.encryptSecret("short secret", undefined, { linkKey });
+    expect(made).toMatchObject({ key: linkKey, format: 2, passphrase: false, file: false });
+    expect(made.blob.length).toBe(286);
+    expect(await codec.decryptSecret(made.blob, { key: linkKey, format: 2, passphrase: false, file: false })).toBe("short secret");
+  });
+
+  it("works with a passphrase", async () => {
+    const made = await codec.encryptSecret("short secret", "correct horse", { linkKey });
+    expect(made).toMatchObject({ key: linkKey, passphrase: true });
+    expect(made.blob[1]).toBe(1);
+    expect(await codec.decryptSecret(made.blob, { key: linkKey, format: 2, passphrase: true, file: false }, "correct horse")).toBe("short secret");
+  });
+
+  it("still draws a fresh IV every time", async () => {
+    const a = await codec.encryptSecret("same", undefined, { linkKey });
+    const b = await codec.encryptSecret("same", undefined, { linkKey });
+    expect(Buffer.from(a.blob.subarray(2, 14)).equals(Buffer.from(b.blob.subarray(2, 14)))).toBe(false);
+  });
+
+  it("refuses a key that is not a valid link key", async () => {
+    for (const bad of ["", "short", linkKey.slice(1), linkKey + "A", linkKey.slice(0, 42) + "=", linkKey.slice(0, 42) + "!"]) {
+      await expect(codec.encryptSecret("x", undefined, { linkKey: bad }), bad).rejects.toThrow("Invalid key");
+    }
+    // 43 characters whose last character carries bits beyond the 256: two spellings of one key are not allowed.
+    const last = linkKey.slice(-1);
+    const other = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+      .split("")
+      .find((c) => c !== last && fromBase64Url(linkKey.slice(0, 42) + c).every((b, i) => b === fromBase64Url(linkKey)[i]))!;
+    await expect(codec.encryptSecret("x", undefined, { linkKey: linkKey.slice(0, 42) + other })).rejects.toThrow("Invalid key");
+  });
+
+  it("needs format 2", async () => {
+    await expect(createCodec({ writeFormat: 1 }).encryptSecret("x", undefined, { linkKey })).rejects.toThrow();
+  });
+
+  it("without the option nothing changes: a random key", async () => {
+    const a = await codec.encryptSecret("x");
+    expect(a.key).not.toBe(linkKey);
+    expect(KEY_PATTERN.test(a.key)).toBe(true);
+  });
+});
