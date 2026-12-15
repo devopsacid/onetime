@@ -155,15 +155,16 @@
         <ul class="plain-list">
           <!-- site:onetimepass -->
           <li>
-            On a valid report, the stored item is deleted by its id, without opening it. The key of a normal link is
-            never asked for and never used. A short link has no separate id: its code is used only to work out the id.
+            On a valid report, the stored item is deleted by its id, without opening it. The key, and for a short link
+            its code, is never asked for and never used to open anything. A short link is reported by the report id
+            the page shows for it; a code sent anyway is used only to work out the id and is not kept.
           </li>
           <!-- /site:onetimepass -->
           <!-- site:selfhost
           <li>
             On a valid report, the operator of this instance can delete the stored item by its id, without opening it.
-            The key of a normal link is not needed for that. A short link has no separate id: its code is used only to
-            work out the id.
+            The key, and for a short link its code, is not needed for that and is never used to open anything. A short
+            link is reported by the report id the page shows for it; a code sent anyway is used only to work out the id.
           </li>
           site:selfhost -->
           <li>

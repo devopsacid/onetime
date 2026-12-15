@@ -7,8 +7,8 @@ contain) and `/terms#moderation`. Contact: michal@maxian.sk, Slovak and English.
 Ground rules, always:
 
 - **Never open a reported link with its key.** Not to check, not to "confirm". Deletion needs only the id.
-- **Never store or forward a key.** If a reporter sends a full link, cut out the id, delete the rest from the record
-  and from any reply you quote, and tell the reporter not to send keys.
+- **Never ask for, store or forward a key** (for a short link, its code). If a reporter sends a full link, cut out
+  the id, delete the rest from the record and from any reply you quote, and tell the reporter not to send keys.
 - The service has no accounts, IP addresses, request logs, keys or readable contents. Nothing can be looked up about
   a sender, and nothing else may be promised.
 
@@ -41,27 +41,31 @@ Ground rules, always:
 
 ## 1a. A short link (`#s.<code>`)
 
-A short link has no id in it: the id is derived from the code, and the code is also the key. So the reporter has to
-send the code, and the ground rules apply to it like to a key: never open the link, never store or forward the code.
+A short link shows no id: the id is derived from the code, and the code is also the key. The reporter opens the code
+on the page (the link, or the "Have a code?" field; this does not use it up), opens "Report abuse" and sends the
+**report id** shown there: the secret's 22-character id, derived in the browser. Never ask for the code.
 
-1. Take the code as the reporter sent it: the **12 characters** (`k7mq-x2fp-9dtw`) or the **6 words**
-   (`okay episode pen uncle resemble total`). `burn-id.mjs` reads both; for words it uses the list in
-   `src/web/wordlist.ts` of your checkout and checks them as the page does, so a misspelt word or words that do not
-   fit together stop with exit 2 before anything is sent. Copy the words as shown (the page's homophone spellings are
-   not read here).
-2. **Delete it:**
+1. **Ask for the report id first.** If the reporter sent only a description of a short link, point them to
+   `/privacy#abuse`. A report id is an ordinary id: validate and delete it as in 1.3 and 1.4
+   (`node tools/burn-id.mjs https://onetimepass.pages.dev '<report id>'`) and record it as in 1.6.
+2. **Fallback: a code sent anyway** (the **12 characters**, `k7mq-x2fp-9dtw`, or the **6 words**,
+   `okay episode pen uncle resemble total`). The ground rules apply to it like to a key: never open the link, never
+   store or forward the code. `burn-id.mjs` reads both spellings; for words it uses the list in `src/web/wordlist.ts`
+   of your checkout and checks them as the page does, so a misspelt word or words that do not fit together stop with
+   exit 2 before anything is sent. Copy the words as shown (the page's homophone spellings are not read here).
 
    ```sh
    node tools/burn-id.mjs https://onetimepass.pages.dev 's.k7mq-x2fp-9dtw'
    ```
 
-   It also takes `#s.<code>`, the whole link or the bare code, as characters or words (any case; `o`, `i`, `l` are read as `0`, `1`, `1`). It
-   derives both possible ids (without and with a passphrase) on this machine, which takes about a second, and sends
-   only those, one reveal each. The code is never sent or printed, and the answers are thrown away unread. It
-   prints `deleted` if either id was stored, else `not stored` (opened, expired, or a mistyped code: a typo derives
-   an unrelated id, so ask again if the reporter may have mistyped).
-3. **Record** the outcome as in 1.6, but write `short code` instead of an id. Never write the code down, and delete
-   it from the mail thread you quote in replies.
+   It also takes `#s.<code>`, the whole link or the bare code, as characters or words (any case; `o`, `i`, `l` are
+   read as `0`, `1`, `1`). It derives both possible ids (without and with a passphrase) on this machine, which takes
+   about a second, and sends only those, one reveal each. The code is never sent or printed, and the answers are
+   thrown away unread. It prints `deleted` if either id was stored, else `not stored` (opened, expired, or a mistyped
+   code: a typo derives an unrelated id, so ask for the report id if the reporter may have mistyped).
+3. **Record** the outcome as in 1.6: the report id if there was one, else `short code` instead of an id. Never write
+   the code down, delete it from the mail thread you quote in replies, and tell the reporter to send the report id
+   next time.
 
 The deleted id stays as a tombstone (no data) until 7 days after the secret's expiry time; that is normal.
 
@@ -70,7 +74,7 @@ The deleted id stays as a tombstone (no data) until 7 days after the secret's ex
 Treat any order from a court, police or another authority (Slovak or from another EU member state) as urgent and act
 **without undue delay**.
 
-- **Removal order** (remove specific content): take the id from the order (for a short link, the code, as in 1a), check it as in 1.3, run `burn-id.mjs`,
+- **Removal order** (remove specific content): take the id from the order (for a short link, the report id; a code only as the fallback in 1a.2), check it as in 1.3, run `burn-id.mjs`,
   and tell the issuing authority what was done and when (`deleted` with the time, or `not stored`: already opened or
   expired). If the order gives only a full link, use only its id.
 - **Information order** (provide data about a user or an item): answer honestly that the service has no accounts and
