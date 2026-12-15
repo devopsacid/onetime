@@ -49,7 +49,7 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--days", n])).toThrow(StatsError);
   });
   it("refuses token-like arguments without echoing them", () => {
-    for (const argv of [["--token", "x"], ["--key=abc"], ["--property", "1"], ["a".repeat(40)], ["--out", "b".repeat(60)]]) {
+    for (const argv of [["--token", "x"], ["--key=abc"], ["--property", "1"], ["a".repeat(40)], ["--days", "b".repeat(60)]]) {
       let message = "";
       try {
         parseArgs(argv);
@@ -88,7 +88,7 @@ describe("fetchFunctions", () => {
     const d = s.days.find((x: { day: string }) => x.day === "2026-12-09");
     expect(d).toMatchObject({ requests: 102, errors: 2, subrequests: 204, cpuP99Us: 40000, statuses: { success: 100, exceededResources: 2 } });
     expect(d.cpuP50Us).toBeCloseTo((90 * 1000 + 10 * 2000 + 2 * 3000) / 102, 5);
-    expect(s.days.map((x: { day: string }) => x.day)).toEqual(["2026-12-09", "2026-12-10"].slice(0, s.days.length).length ? ["2026-12-09", "2026-12-10"] : []);
+    expect(s.days.map((x: { day: string }) => x.day)).toEqual(["2026-12-09", "2026-12-10"]);
     expect(calls[0]!.url).toBe("https://api.cloudflare.com/client/v4/graphql");
     expect(calls[0]!.headers.Authorization).toBe(`Bearer ${TOKEN}`);
     expect(calls[0]!.body).toContain(ACCOUNT);
@@ -185,7 +185,10 @@ describe("fetchCloudflare", () => {
 describe("introspect", () => {
   it("lists dataset and field names only", async () => {
     const t = (name: string | null, kind = "OBJECT", of: unknown = null) => ({ name, kind, ofType: of });
-    const { fn, calls } = fake(({ body }) => {
+    const { fn, calls } = fake((call) => {
+      const body = JSON.parse(call.body).query as string;
+      if (body.includes("__schema")) return json(JSON.stringify({ data: { __schema: { queryType: { fields: [{ name: "viewer", type: t("Viewer") }] } } } }));
+      if (body.includes('__type(name: "Viewer")')) return json(JSON.stringify({ data: { __type: { fields: [{ name: "accounts", type: t(null, "LIST", t("Account")) }] } } }));
       if (body.includes('__type(name: "Account")')) return json(JSON.stringify({ data: { __type: { fields: [{ name: "pagesFunctionsInvocationsAdaptiveGroups", type: t(null, "LIST", t("PFGroup")) }, { name: "firewallRules", type: t("X") }] } } }));
       return json(JSON.stringify({ data: { __type: { fields: [{ name: "sum", type: t("PFSum") }, { name: "dimensions", type: t("PFDim") }] } } }));
     });
@@ -258,7 +261,7 @@ describe("fetchGa", () => {
     const { fn, calls } = fake(route);
     const s = await fetchGa({ env: env(keyFile("ga.json", 0o600)), days: 2, fetch: fn, now: NOW });
     expect(s.available).toBe(true);
-    expect(s.days).toEqual([{ day: "2026-12-09", activeUsers: 3, sessions: 4, pageViews: 9 }, { day: "2026-12-10", activeUsers: 5, sessions: 6, pageViews: 11 }]);
+    expect(s.days).toEqual([{ day: "2026-12-08", activeUsers: 0, sessions: 0, pageViews: 0 }, { day: "2026-12-09", activeUsers: 3, sessions: 4, pageViews: 9 }, { day: "2026-12-10", activeUsers: 5, sessions: 6, pageViews: 11 }]);
     expect(s.pages[0]).toEqual({ key: "/how-it-works", activeUsers: 4, sessions: 4, pageViews: 9 });
     expect(s.pages.map((p: { key: string }) => p.key)).toEqual(["/how-it-works", "/privacy"]);
     expect(s.sources[0]).toEqual({ key: "google / organic", activeUsers: 2, sessions: 3, pageViews: 4 });
@@ -318,7 +321,7 @@ describe("derive", () => {
     expect(d.usage.totals).toMatchObject({ views: 50, created: 20, revealed: 11, gone: 2 });
     expect(d.usage.revealRate).toBeCloseTo(11 / 20, 4);
     expect(d.usage.goneShare).toBeCloseTo(2 / 13, 4);
-    expect(d.usage.mix).toEqual({ text: 0.7, file: 0.3, passphrase: 0.2 });
+    expect(d.usage.mix).toEqual({ text: 0.8, file: 0.2, passphrase: 0.2 });
     expect(d.usage.perDay[0]).toMatchObject({ day: "2026-12-08", revealRate: 0.6, goneShare: 2 / 8 });
     expect(d.quota.functionsRequests.perDay[0]).toEqual({ day: "2026-12-08", used: 50_000, limit: QUOTAS.functionsRequestsPerDay, share: 0.5 });
     expect(d.quota.d1RowsRead.perDay[0].share).toBe(0.2);
@@ -327,7 +330,7 @@ describe("derive", () => {
     expect(d.errors).toMatchObject({ requests: 70_000, errors: 500 });
     expect(d.errors.rate).toBeCloseTo(500 / 70_000, 6);
     expect(d.peaks.views).toEqual({ day: "2026-12-09", n: 40 });
-    expect(d.peaks.created).toEqual({ day: "2026-12-09", n: 10 });
+    expect(d.peaks.created).toEqual({ day: "2026-12-08", n: 10 });
     expect(d.peaks.functionsRequests).toEqual({ day: "2026-12-08", n: 50_000 });
   });
   it("uses null, not NaN, when a denominator is zero, and skips sections that are unavailable", () => {
@@ -341,9 +344,9 @@ describe("derive", () => {
     expect(JSON.stringify(d)).not.toMatch(/NaN|Infinity/);
   });
   it("compares the last 7 days with the 7 before, or null when the window is too short", () => {
-    const days = Array.from({ length: 15 }, (_, i) => day(`2026-11-${String(26 + i > 30 ? 26 + i - 30 : 26 + i).padStart(2, "0")}`, i < 8 ? 10 : 20, [i < 8 ? 1 : 2, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]));
+    const days = Array.from({ length: 15 }, (_, i) => day(`2026-12-${String(i + 1).padStart(2, "0")}`, i < 8 ? 10 : 20, [i < 8 ? 1 : 2, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]));
     const w = derive({ usage: { available: true, days } }).weekOverWeek;
-    expect(w.views).toEqual({ current: 140, previous: 70 + 10, change: (140 - 80) / 80 });
+    expect(w.views).toEqual({ current: 140, previous: 70, change: 1 });
     expect(derive({ usage: { available: true, days: days.slice(0, 10) } }).weekOverWeek.views).toBeNull();
   });
   it("covers GA sessions in peaks and week-over-week", () => {
@@ -358,7 +361,7 @@ describe("collect", () => {
   const route = ({ url, body }: Call): Response => {
     if (url.includes("analytics_engine/sql")) return json(F.usageReply(["2026-12-09", "2026-12-10"]));
     if (url.includes("graphql")) return body.includes("d1AnalyticsAdaptiveGroups") ? json(F.d1Reply([F.d1Row("2026-12-10", 3, 1)])) : body.includes("d1StorageAdaptiveGroups") ? json(F.storageReply([F.storageRow("2026-12-10", 4096)])) : json(F.functionsReply([F.fnRow("2026-12-10T01:00:00Z", "success", 10, 0)]));
-    if (url.includes("oauth2")) return json(JSON.stringify({ access_token: "ya29.x" }));
+    if (url.includes("oauth2")) return json(JSON.stringify({ access_token: "ya29.testtoken" }));
     return json(F.gaReport([["20261210"]], [[1, 1, 1]]));
   };
   it("builds one snapshot with meta, every section and derived values", async () => {

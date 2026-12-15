@@ -21,6 +21,7 @@
     "deploy:info": "pnpm build && node tools/deploy-info.mjs",
     "build:info": "ONETIME_SITE=info vite build",
     "build:cli": "node tools/build-cli.mjs",
+    "stats:dashboard": "node tools/dashboard-data.mjs",
     "build:server": "node tools/build-server.mjs",
     "build:selfhost": "ONETIME_SITE=selfhost vite build && ONETIME_SITE=selfhost node tools/build-cli.mjs && node tools/build-server.mjs",
     "e2e": "node test/e2e/run.mjs"
