@@ -417,6 +417,8 @@ el("create-another").addEventListener("click", () => {
   el("pp-fields").hidden = true;
   shortUse.checked = false;
   clearShortResult();
+  codeInput.value = "";
+  setError("code-error", null);
   syncMode();
   show("create");
   (currentMode() === "file" ? fileInput : secretInput).focus();
