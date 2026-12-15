@@ -4,7 +4,7 @@ import { fromBase64Url, toBase64Url } from "../src/web/base64url";
 import { SecretTooLargeError, WRITE_FORMAT, createCodec, decryptSecret, encryptSecret } from "../src/web/crypto";
 import { CHARSETS, generatePassword, generateToken, generateUuid, randomInt } from "../src/web/generate";
 import { buildLink, buildShortLink, parseFragment, parseShortFragment } from "../src/web/link";
-import { ApiError, createSecret } from "../src/web/api";
+import { ApiError, createSecret, createShortSecret } from "../src/web/api";
 import { lowerTtlSelection, pickTtlOption } from "../src/web/ttl";
 
 describe("base64url", () => {
@@ -432,5 +432,76 @@ describe("encryptSecret with a given link key (short links)", () => {
     const a = await codec.encryptSecret("x");
     expect(a.key).not.toBe(linkKey);
     expect(KEY_PATTERN.test(a.key)).toBe(true);
+  });
+});
+
+describe("createShortSecret (PUT /api/secrets/<id>)", () => {
+  const id = "Zm9vYmFyYmF6cXV4MTIzNA".slice(0, 22);
+  const blob = new Uint8Array(40).fill(5);
+
+  function stub(response: Response | (() => Response)): { calls: Array<{ url: string; init: RequestInit }> } {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return typeof response === "function" ? response() : response;
+    });
+    return { calls };
+  }
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends a PUT with If-None-Match: *, the octet-stream body, ttl and kind, and resolves on the echoed id", async () => {
+    const { calls } = stub(reply(201, { id }));
+    const controller = new AbortController();
+    await expect(createShortSecret(id, blob, 86400, "text-pass", controller.signal)).resolves.toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`/api/secrets/${id}?ttl=86400&kind=text-pass`);
+    expect(calls[0]!.init.method).toBe("PUT");
+    expect(calls[0]!.init.headers).toEqual({ "Content-Type": "application/octet-stream", "If-None-Match": "*" });
+    expect(calls[0]!.init.body).toBe(blob);
+    expect(calls[0]!.init.signal).toBe(controller.signal);
+  });
+
+  it("refuses an answer that echoes another id", async () => {
+    stub(reply(201, { id: "A".repeat(22) }));
+    await expect(createShortSecret(id, blob, 3600, "text")).rejects.toThrow(/different/i);
+    stub(reply(201, {}));
+    await expect(createShortSecret(id, blob, 3600, "text")).rejects.toThrow();
+    stub(new Response("not json", { status: 201 }));
+    await expect(createShortSecret(id, blob, 3600, "text")).rejects.toThrow();
+  });
+
+  it("throws an ApiError with status 412 when the code is taken", async () => {
+    stub(reply(412, { error: "This code is taken" }));
+    const e = (await createShortSecret(id, blob, 3600, "text").catch((x: unknown) => x)) as ApiError;
+    expect(e).toBeInstanceOf(ApiError);
+    expect([e.status, e.message]).toEqual([412, "This code is taken"]);
+  });
+
+  it("carries maxTtl from a 409", async () => {
+    stub(reply(409, { error: "Short links can last at most 1 day.", maxTtl: 86400 }));
+    const e = (await createShortSecret(id, blob, 172800, "text").catch((x: unknown) => x)) as ApiError;
+    expect([e.status, e.maxTtl]).toEqual([409, 86400]);
+  });
+
+  it("throws an ApiError with status 405 for a server without PUT, and for 503", async () => {
+    stub(reply(405, { error: "Method not allowed" }));
+    expect(((await createShortSecret(id, blob, 3600, "text").catch((x: unknown) => x)) as ApiError).status).toBe(405);
+    stub(reply(503, { error: "The service is full right now, try again later" }));
+    expect(((await createShortSecret(id, blob, 3600, "text").catch((x: unknown) => x)) as ApiError).status).toBe(503);
+  });
+
+  it("does not send anything for an id that is not an id", async () => {
+    const { calls } = stub(reply(201, { id }));
+    await expect(createShortSecret("short", blob, 3600, "text")).rejects.toThrow();
+    await expect(createShortSecret(`${id.slice(0, 21)}/`, blob, 3600, "text")).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("passes a network failure through", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("network down");
+    });
+    await expect(createShortSecret(id, blob, 3600, "text")).rejects.toThrow("network down");
   });
 });
