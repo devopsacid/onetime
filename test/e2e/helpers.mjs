@@ -13,7 +13,7 @@ if (!ORIGIN) throw new Error("E2E_ORIGIN is not set: run `pnpm e2e` (test/e2e/ru
 
 const bundled = await build({
   stdin: {
-    contents: `export { createCodec } from "./src/web/crypto"; export { buildLink } from "./src/web/link";`,
+    contents: `export { createCodec } from "./src/web/crypto"; export { buildLink } from "./src/web/link"; export { deriveFromCode } from "./src/web/short-code";`,
     resolveDir: root,
     loader: "ts",
   },
@@ -24,7 +24,9 @@ const bundled = await build({
   write: false,
   logLevel: "silent",
 });
-const { createCodec, buildLink } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`);
+const { createCodec, buildLink, deriveFromCode } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`);
+
+export { deriveFromCode };
 
 const v1 = createCodec({ writeFormat: 1 });
 const v2 = createCodec({ writeFormat: 2, writeFiles: true });
