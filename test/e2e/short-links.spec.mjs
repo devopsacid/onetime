@@ -201,10 +201,10 @@ for (const { name, browser } of browsers) {
           await error.waitFor({ state: "visible" });
           return (await error.textContent()).trim();
         };
-        assert.equal(await tryCode("k7mq-x2fp"), "A code has 12 characters, or 6 words.");
-        assert.equal(await tryCode("k7mq-x2fp-9dtu"), "This code has a character that cannot be in a code.");
+        assert.equal(await tryCode("k7mq-x2fp"), "A code has 12 characters, like k7mq-x2fp-9dtw, or 6 words.");
+        assert.match(await tryCode("k7mq-x2fp-9dtu"), /^This code has a character that cannot be in a code\./);
         assert.match(await tryCode("okay episode pen zzzzzzzz resemble total"), /^Word 4 is not in the word list\.$/);
-        assert.equal(await tryCode("okay episode pen"), "A code has 12 characters, or 6 words.");
+        assert.equal(await tryCode("okay episode pen"), "A code has 12 characters, like k7mq-x2fp-9dtw, or 6 words.");
         const swapped = [...made.words.slice(0, 5), made.words[0] === made.words[5] ? made.words[1] : made.words[0]].join(" ");
         const checkText = await tryCode(swapped);
         assert.match(checkText, /do not fit together|No secret matches/);

@@ -17,7 +17,7 @@ import {
 } from "./generate";
 import { validatePassphrase } from "./passphrase";
 import { createLatestGuard } from "./latest";
-import { NO_MATCH_TEXT, codeProblemText, lookUpCode, openSecretGuarded } from "./open-flow";
+import { NO_MATCH_TEXT, WORDLIST_FAILED_TEXT, codeProblemText, lookUpCode, openSecretGuarded, readCode } from "./open-flow";
 import { passphraseCreateEnabled, passphraseProblemText, planCreate } from "./passphrase-ui";
 import { buildLink, buildShortLink, parseFragment, parseShortFragment, type SecretLink } from "./link";
 import { spellAloud } from "./phonetic";
@@ -677,8 +677,12 @@ async function route(): Promise<void> {
   pending = null;
   releaseFile();
   clearPassphraseFields();
-  const short = await parseShortFragment(location.hash);
+  const short = await readCode(() => parseShortFragment(location.hash));
   if (!routeGuard.isCurrent(ticket)) return;
+  if (short !== null && short !== "invalid" && "error" in short) {
+    showGone("The word list could not be loaded", WORDLIST_FAILED_TEXT);
+    return;
+  }
   if (short !== null && short !== "invalid") {
     showGone("Looking up the code…", "This takes a moment. Nothing is used up while the code is looked up.");
     const found = await lookUpCode(short.code, lookupDeps);
@@ -731,7 +735,7 @@ el<HTMLFormElement>("code-form").addEventListener("submit", async (event) => {
     codeInput.focus();
     return;
   }
-  const parsed = await parseCodeInput(codeInput.value);
+  const parsed = await readCode(() => parseCodeInput(codeInput.value));
   if ("error" in parsed) {
     setError("code-error", codeProblemText(parsed));
     codeInput.focus();

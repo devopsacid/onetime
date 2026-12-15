@@ -138,9 +138,25 @@ export async function lookUpCode(code: string, deps: LookupDeps): Promise<CodeLo
 export const NO_MATCH_TEXT =
   "No secret matches this code. Check it for typos. If it is right, it was already opened or has expired. Nothing was used up.";
 
+export const WORDLIST_FAILED_TEXT = "The word list could not be loaded. Use the 12-character code, or reload the page and try again.";
+
+/**
+ * Runs a reader that may load the word list (a separate chunk, parseCodeInput or parseShortFragment). A failed load (offline,
+ * chunk replaced by a deploy) becomes `{ error: "wordlist" }` instead of a rejected promise. Nothing has been sent at that point.
+ */
+export async function readCode<T>(read: () => Promise<T>): Promise<T | { error: "wordlist" }> {
+  try {
+    return await read();
+  } catch {
+    return { error: "wordlist" };
+  }
+}
+
 /** What is wrong with a code that did not parse; shown before anything is derived or sent. */
-export function codeProblemText(problem: Extract<CodeInput, { error: string }>): string {
+export function codeProblemText(problem: { error: Extract<CodeInput, { error: string }>["error"] | "wordlist"; position?: number }): string {
   switch (problem.error) {
+    case "wordlist":
+      return WORDLIST_FAILED_TEXT;
     case "length":
     case "count":
       return "A code has 12 characters, like k7mq-x2fp-9dtw, or 6 words.";
