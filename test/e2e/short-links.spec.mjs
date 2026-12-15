@@ -280,6 +280,29 @@ for (const { name, browser } of browsers) {
       }
     });
 
+    it("Share another secret clears the code field and its message", async () => {
+      const a = await session(browser);
+      try {
+        const page = await a.context.newPage();
+        await page.goto("/");
+        await visible(page, "view-create");
+        await page.locator("#code-input").fill("k7mq-x2fp");
+        await page.locator("#code-submit").click();
+        await page.locator("#code-error").waitFor({ state: "visible" });
+        await page.locator("#secret").fill("another");
+        await page.locator("#create-submit").click();
+        await visible(page, "view-created");
+        await page.locator("#create-another").click();
+        await visible(page, "view-create");
+        assert.equal(await page.locator("#code-input").inputValue(), "");
+        assert.equal(await page.locator("#code-error").isHidden(), true);
+        assert.equal((await page.locator("#code-error").textContent()).trim(), "");
+        await a.verify();
+      } finally {
+        await a.close();
+      }
+    });
+
     it("the created page clears the code, words and link when it is left", async () => {
       const a = await session(browser);
       try {
