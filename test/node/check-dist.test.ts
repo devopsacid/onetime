@@ -272,6 +272,89 @@ describe("check-dist rules per profile", () => {
     expect(check(dir).code).toBe(1);
   });
 
+  describe("short links (docs/plans/short-links.md, section 13)", () => {
+    const BEACON = 'fetch("/api/limits?view=app")';
+    const LABEL = 'const salt = "onetime short v1";';
+    const LIST = "const T = `\nabandon ability able about above absent absorb abstract\n`;export const W = T.split(/\\s+/);\n";
+    const entry = (profile: Profile, body: string) => `${profile === "app" ? `${BEACON};` : ""}${LABEL}${body}\n`;
+    const wired = (profile: Profile) => {
+      const dir = fixture(tmp.path, profile);
+      put(dir, "assets/a.js", entry(profile, 'import("./words-1a2b.js");'));
+      put(dir, "assets/words-1a2b.js", LIST);
+      return dir;
+    };
+
+    it.each(["app", "selfhost"] as const)("%s: the word list in its own chunk, reached by dynamic import only, passes", (profile) => {
+      const r = check(wired(profile));
+      expect(r.code, r.out).toBe(0);
+    });
+    it.each(["app", "selfhost"] as const)("%s: short-link code without a word-list chunk fails", (profile) => {
+      const dir = fixture(tmp.path, profile);
+      put(dir, "assets/a.js", entry(profile, ""));
+      failsWith(dir, /word list chunk is missing/);
+    });
+    it.each(["app", "selfhost"] as const)("%s: the word list inside the entry chunk fails", (profile) => {
+      const dir = fixture(tmp.path, profile);
+      put(dir, "assets/a.js", entry(profile, LIST));
+      failsWith(dir, /word list.*(entry chunk|separate chunk)/);
+    });
+    it.each(["app", "selfhost"] as const)("%s: a static import of the word-list chunk fails", (profile) => {
+      for (const importer of ['import{W}from"./words-1a2b.js";', 'import "./words-1a2b.js";', "import { W } from './words-1a2b.js';"]) {
+        const dir = wired(profile);
+        put(dir, "assets/a.js", entry(profile, `${importer}import("./words-1a2b.js");`));
+        failsWith(dir, /statically/);
+        rmSync(dir, { recursive: true });
+      }
+    });
+    it.each(["app", "selfhost"] as const)("%s: a word-list chunk that nobody imports fails", (profile) => {
+      const dir = wired(profile);
+      put(dir, "assets/a.js", entry(profile, ""));
+      failsWith(dir, /dynamic import/);
+    });
+    it.each(["app", "selfhost"] as const)("%s: the word-list chunk named in a page fails", (profile) => {
+      const dir = wired(profile);
+      put(dir, "404.html", page(ownOrigin(profile), '<link rel="modulepreload" href="/assets/words-1a2b.js">'));
+      failsWith(dir, /words-1a2b\.js.*(page|HTML)/);
+    });
+    it.each(["app", "selfhost"] as const)("%s: two word-list chunks, or a URL inside the chunk, fail", (profile) => {
+      const two = wired(profile);
+      put(two, "assets/words-3c4d.js", LIST);
+      failsWith(two, /exactly one/);
+      rmSync(two, { recursive: true });
+      const url = wired(profile);
+      put(url, "assets/words-1a2b.js", `${LIST}// https://github.com/bitcoin/bips\n`);
+      failsWith(url, /URL|external/);
+    });
+    it("info: any word list or short-link code fails", () => {
+      const list = fixture(tmp.path, "info");
+      put(list, "assets/words-1a2b.js", LIST);
+      failsWith(list, /word list/);
+      rmSync(list, { recursive: true });
+      const code = fixture(tmp.path, "info");
+      put(code, "assets/a.js", `${LABEL}\n`);
+      failsWith(code, /short-link code/);
+    });
+    it.each(["app", "selfhost"] as const)("%s: the CLI with short links must hold the word list and import nothing local", (profile) => {
+      const ok = wired(profile);
+      put(ok, "cli/onetime.mjs", `#!/usr/bin/env node\n${LABEL}${LIST}\n`);
+      expect(check(ok).code).toBe(0);
+      rmSync(ok, { recursive: true });
+      const noList = wired(profile);
+      put(noList, "cli/onetime.mjs", `${LABEL}\n`);
+      failsWith(noList, /cli\/onetime\.mjs.*word list/);
+      rmSync(noList, { recursive: true });
+      for (const local of ['import("./words.js");', 'import{W}from"./words.js";']) {
+        const bad = wired(profile);
+        put(bad, "cli/onetime.mjs", `${LABEL}${LIST}${local}\n`);
+        failsWith(bad, /cli\/onetime\.mjs.*(import|single file)/);
+        rmSync(bad, { recursive: true });
+      }
+    });
+    it("a build without short-link code needs no word list (before the page is wired)", () => {
+      expect(check(fixture(tmp.path, "app")).code).toBe(0);
+    });
+  });
+
   describe("usage counters (docs/plans/usage-counters.md)", () => {
     const BEACON = 'fetch("/api/limits?view=app")';
     it.each(["info", "selfhost"] as const)("%s: view=app anywhere in the build fails", (profile) => {
