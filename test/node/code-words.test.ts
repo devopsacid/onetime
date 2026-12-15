@@ -5,13 +5,37 @@ import { codeBytes, generateCode } from "../../src/web/short-code";
 import { WORDLIST } from "../../src/web/wordlist";
 
 // Frozen on purpose: the list is part of the format (docs/plans/short-links.md, decision 2). A change means format s2.
-const LIST_SHA256 = "d6b398b241b168861d23f6724b4ee84a1b3cb73c8130fa9fabfa55a6d9e226cf";
+const LIST_SHA256 = "02510d84cbf97b23641f79340ba3d02f8941de1f36bca3f2f21baf97d67849e3";
 const REPLACED_SLOTS: Array<[number, string, string]> = [
-  [2036, "write", "yogurt"], // slot numbers are BIP39 English indexes
+  // [BIP39 English index, BIP39 word, replacement]. write, pear, piece, wear: homophones of right, pair, peace, where.
+  [2036, "write", "yogurt"],
   [1296, "pear", "pickle"],
   [1315, "piece", "parcel"],
   [1987, "wear", "lantern"],
+  // win sounds like when for speakers who merge "wh" and "w".
+  [2010, "win", "umpire"],
+  // Words that read badly next to a secret or aloud in public, and a crypto name (owner decision 2026-12-15).
+  [9, "abuse", "tulip"],
+  [13, "accuse", "pajama"],
+  [26, "addict", "trowel"],
+  [48, "alcohol", "wombat"],
+  [108, "assault", "banjo"],
+  [201, "bomb", "oatmeal"],
+  [241, "bullet", "zipper"],
+  [481, "destroy", "jigsaw"],
+  [543, "dumb", "nutmeg"],
+  [623, "evil", "teapot"],
+  [831, "gun", "lagoon"],
+  [877, "horror", "lilac"],
+  [1177, "nasty", "plaza"],
+  [1323, "pistol", "salsa"],
+  [1485, "rifle", "goblet"],
+  [1489, "riot", "kimono"],
+  [1588, "shoot", "pasta"],
+  [1888, "ugly", "koala"],
+  [1531, "satoshi", "walrus"],
 ];
+const RETIRED = REPLACED_SLOTS.map(([, old]) => old);
 
 // ---- An independent implementation of the 6-word spelling with node:crypto (index i = bits 65-11i .. 55-11i of (C << 6) | check). ----
 function refCheck(code: string): number {
@@ -43,10 +67,21 @@ describe("the frozen word list", () => {
     for (const [slot, , replacement] of REPLACED_SLOTS) expect(WORDLIST[slot]).toBe(replacement);
     const rest = WORDLIST.filter((_, i) => !replaced.has(i));
     expect([...rest].sort()).toEqual(rest);
-    for (const homophone of ["write", "pear", "piece", "wear"]) expect(WORDLIST).not.toContain(homophone);
+    for (const retired of RETIRED) expect(WORDLIST).not.toContain(retired);
     for (const kept of ["right", "pair", "peace", "where"]) expect(WORDLIST).toContain(kept);
     expect(WORDLIST[0]).toBe("abandon");
     expect(WORDLIST[2047]).toBe("zoo");
+  });
+});
+
+describe("retired words", () => {
+  it("are neither aliases nor readable as another word (the first 4 letters match no list word)", async () => {
+    const prefixes = new Set(WORDLIST.map((word) => word.slice(0, 4)));
+    for (const old of RETIRED.filter((word) => !["write", "pear", "piece", "wear"].includes(word))) {
+      expect(Object.keys(ALIASES), old).not.toContain(old);
+      expect(prefixes.has(old.slice(0, 4)), `${old} would complete to a list word`).toBe(false);
+      expect(await parseWords(`${old} episode pen uncle resemble total`), old).toEqual({ error: "word", position: 1 });
+    }
   });
 });
 
