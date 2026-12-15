@@ -39,12 +39,36 @@ Ground rules, always:
    `date received | date handled | id | outcome (deleted / not stored / rejected: reason) | authority or user`.
    No keys, no links, no copies of contents. Keep the reporter's email only in the mail thread, not in the record.
 
+## 1a. A short link (`#s.<code>`)
+
+A short link has no id in it: the id is derived from the code, and the code is also the key. So the reporter has to
+send the code, and the ground rules apply to it like to a key: never open the link, never store or forward the code.
+
+1. Ask for the **12-character spelling** (`k7mq-x2fp-9dtw`). `burn-id.mjs` does not read the 6-word spelling; the
+   sender's page shows both, and the recipient's link carries the characters unless it was made with `--words`. If
+   only the words exist, tell the owner (no converter is built yet).
+2. **Delete it:**
+
+   ```sh
+   node tools/burn-id.mjs https://onetimepass.pages.dev 's.k7mq-x2fp-9dtw'
+   ```
+
+   It also takes `#s.<code>`, the whole link or the bare code (any case; `o`, `i`, `l` are read as `0`, `1`, `1`). It
+   derives both possible ids (without and with a passphrase) on this machine, which takes about a second, and sends
+   only those, one reveal each. The code is never sent or printed, and the answers are thrown away unread. It
+   prints `deleted` if either id was stored, else `not stored` (opened, expired, or a mistyped code: a typo derives
+   an unrelated id, so ask again if the reporter may have mistyped).
+3. **Record** the outcome as in 1.6, but write `short code` instead of an id. Never write the code down, and delete
+   it from the mail thread you quote in replies.
+
+The deleted id stays as a tombstone (no data) until 7 days after the secret's expiry time; that is normal.
+
 ## 2. An order from an authority
 
 Treat any order from a court, police or another authority (Slovak or from another EU member state) as urgent and act
 **without undue delay**.
 
-- **Removal order** (remove specific content): take the id from the order, check it as in 1.3, run `burn-id.mjs`,
+- **Removal order** (remove specific content): take the id from the order (for a short link, the code, as in 1a), check it as in 1.3, run `burn-id.mjs`,
   and tell the issuing authority what was done and when (`deleted` with the time, or `not stored`: already opened or
   expired). If the order gives only a full link, use only its id.
 - **Information order** (provide data about a user or an item): answer honestly that the service has no accounts and

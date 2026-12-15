@@ -5,7 +5,7 @@ Share a password, token, other secret or small file with a link that works once.
 ## How it works
 
 1. The browser pads the secret to a fixed size class and encrypts it with AES-256-GCM. The key is derived (HKDF-SHA-256) from a new random key, and with an optional passphrase also from the passphrase (PBKDF2-SHA-256, 600,000 rounds). A file (up to 256 KB on the hosted service) works the same way; its name and type are encrypted together with its contents.
-2. Only the encrypted blob is sent to the server. The link is `https://<host>/#2.<id>.<key>` (`2p` when a passphrase is needed, `2f` for a file, `2fp` for a file with a passphrase); older links of the form `https://<host>/#<id>.<key>` still open. The part after `#` is never sent by browsers, so the server cannot read the secret.
+2. Only the encrypted blob is sent to the server. The link is `https://<host>/#2.<id>.<key>` (`2p` when a passphrase is needed, `2f` for a file, `2fp` for a file with a passphrase); older links of the form `https://<host>/#<id>.<key>` still open. A short link is `https://<host>/#s.<code>` (see below). The part after `#` is never sent by browsers, so the server cannot read the secret.
 3. The recipient opens the link and presses **Reveal**. The server returns the blob and deletes it in the same step. A second attempt gets "no longer available". A wrong passphrase destroys the secret: there is one try. A file is only offered as a download, never shown in the page. The sender can check whether a link is still waiting without using it up: open it and do not press Reveal, or run `onetime status -`.
 4. A secret nobody opens expires after 1 hour, 1 day or 7 days; a file after 1 hour at most (a self-hosted server can allow longer with `ONETIME_MAX_FILE_TTL`). Expired secrets are never handed out (checked on every read). Their encrypted data is removed on the next request to the API, not by a timer, so on an idle site it can stay stored, still unreadable without the key, until then.
 
@@ -18,6 +18,16 @@ The reveal is one atomic SQL statement (`DELETE ... RETURNING`), so of many simu
 Deleted is not the same as gone everywhere. On the hosted site, Cloudflare D1 keeps its own point-in-time recovery history (Time Travel) for 7 days, and it cannot be turned off. It holds only encrypted blobs, never keys, but someone with access to the database account and the full old link could recover an opened secret during that window. A self-hosted instance deletes rows with SQLite's `secure_delete`, but copies can survive in the WAL file and in the operator's backups or disk snapshots. Either way, treat a sent link as sensitive even after it was opened. Until Reveal is pressed, the full link is also in the recipient's browser history, which browser sync may copy to the vendor's servers.
 
 Opening the link does not use it up; only the Reveal button does. This keeps link previews in chat apps from destroying the secret.
+
+### Short links
+
+For a secret that has to be written down or read aloud, the sender can tick "Short link" (text only). The link is then `https://<host>/#s.k7mq-x2fp-9dtw`: a 12-character code (60 random bits, alphabet `0-9 a-z` without `i l o u`), which can also be written as 6 words from a fixed list of 2,048 (`okay-episode-pen-uncle-resemble-total`; BIP39 English, MIT, with 24 words replaced, plus a 6-bit check). Either spelling works in a link, in the "Have a code?" field on the home page and in `onetime get`/`status`.
+
+- The code is the key. The browser derives the id and the link key from it (PBKDF2-SHA-256, 600,000 rounds, then HKDF; a passphrase secret gets a different id) and sends only the id. The blob is a normal format-2 blob.
+- To open a code, the client asks for both possible ids (without and with a passphrase) with `GET`, which never uses anything up. A mistyped code finds nothing: "No secret matches this code", nothing is used up, and the right code still works. Mistyped words are mostly caught before any request.
+- Short links last at most 1 day (the server enforces it).
+- After a short secret is deleted (revealed or purged), its id is kept without any data until 7 days after its expiry time, so nobody who intercepted a code can store a substitute secret under the same code.
+- **Short links are weaker than normal links** (60 bits instead of 256). Whoever gets hold of the stored ids (database access, D1's 7-day recovery history, a self-hosted server's files or backups) can test code guesses offline against all of them at once. By a rough estimate, one chosen code costs about a million GPU-years; some short link among 20,000 about 120 GPU-years, so about a month and a half on 1,000 GPUs. Guessing online, without the database, is a denial-of-service problem, not a realistic way to find a code. Add a passphrase, or use a normal link, for anything that matters. Details: [docs/plans/short-links.md](docs/plans/short-links.md), section 8.
 
 ## Command line
 
@@ -57,22 +67,24 @@ echo -n 'hunter2' | ./onetime send            # prints the link; hints go to std
 tar czf - notes | ./onetime send --file - --name notes.tar.gz   # a file from a pipe
 ./onetime gen --type password --length 32     # generate and share in one step, secret not shown
 ./onetime gen --print-only --type uuid        # just print a secret, no server contact
-./onetime get -                               # paste the link at the prompt / read it from stdin
+./onetime send --short --ttl 1h               # short link: https://<host>/#s.k7mq-x2fp-9dtw (text only, at most 1 day)
+./onetime gen --words                         # short link with the code as 6 words
+./onetime get -                               # paste the link or a short code at the prompt / read it from stdin
 ./onetime get - -o ~/Downloads/               # save a file into a folder (or -o new-name.pdf)
 ./onetime status "https://onetimepass.pages.dev/#<id>.<key>"   # still waiting? exit 0 or 1
 ```
 
 `onetime get "<link>"` also works and prints exactly the secret (a newline is added only on a terminal). Opening a link with `get` uses it up, like the Reveal button. A link that needs a passphrase asks for it at a hidden prompt, or reads the first line of `--passphrase-file PATH`. A file link needs `-o PATH` (a folder, or a file name that does not exist yet; nothing is ever overwritten) or redirected output; on a terminal without `-o` nothing is opened. `onetime --help` lists everything; exit codes: 0 ok, 1 gone (already opened or expired), 2 usage error (also a missing passphrase, an existing target, or a file link on a terminal without `-o`; nothing is opened), 3 damaged link (nothing is opened), 4 decryption failed (also a wrong passphrase; the link is used up), 5 network or server error, or the file could not be written after it was opened, 70 internal error.
 
-Links made since 2026-11-20 need version 0.3.0 or newer; older versions report them as damaged without using them up. Files above 1 MiB (self-hosted servers only) need 0.4.0. Since 0.5.0, `send` and `get` tell the server the kind of link (text or file, passphrase or not) with `?kind=`; the hosted service adds it to its daily totals and never stores it with the secret, and a self-hosted server ignores it. `send --file` asks the server for its limits (`GET /api/limits`) and refuses an over-limit file before uploading; an older server without that call is treated like the hosted service. `onetime --version` shows the version. The server defaults to `https://onetimepass.pages.dev`; change it with `--server <url>` or `ONETIME_SERVER` (https only, except `http://localhost` and `http://127.0.0.1`).
+Short links need CLI 0.6.0; older versions report them as damaged without using them up. `get` and `status` take a short link with or without `https://`, `#s.<code>`, `s.<code>` or a bare code in either spelling (a bare code uses the server from `--server` or `ONETIME_SERVER`); 6 words may also be given as separate arguments. A code that matches nothing exits 1, a wrong word or failed word check exits 3 with no request made, and a server without short links (PUT answered 405) exits 5 with "This server does not offer short links yet." `--short` is refused with `--file`, `gen --print-only` and a `--ttl` above 1 day, before anything is read. Other links made since 2026-11-20 need version 0.3.0 or newer; older versions report them as damaged without using them up. Files above 1 MiB (self-hosted servers only) need 0.4.0. Since 0.5.0, `send` and `get` tell the server the kind of link (text or file, passphrase or not) with `?kind=`; the hosted service adds it to its daily totals and never stores it with the secret, and a self-hosted server ignores it. `send --file` asks the server for its limits (`GET /api/limits`) and refuses an over-limit file before uploading; an older server without that call is treated like the hosted service. `onetime --version` shows the version. The server defaults to `https://onetimepass.pages.dev`; change it with `--server <url>` or `ONETIME_SERVER` (https only, except `http://localhost` and `http://127.0.0.1`).
 
 Security notes:
 
 - The secret is never accepted as an argument, because arguments land in shell history and the process list. Pipe it in or use the hidden prompt.
-- A link given as an argument to `get` or `status` ends up in shell history, and the key is part of the link. Use `onetime get -` or `onetime get` and paste it, or open it in a browser. For the same reason `send` and `gen` never print the link in their hints, only on stdout.
+- A link or short code given as an argument to `get` or `status` ends up in shell history, and the key is part of the link (a short code is the key). Use `onetime get -` or `onetime get` and paste it, or open it in a browser. For the same reason `send` and `gen` never print the link in their hints, only on stdout.
 - Links to `http://localhost` or `http://127.0.0.1` are accepted only when `--server` or `ONETIME_SERVER` names that same server.
 - Input must be valid UTF-8 (or UTF-16 with a byte order mark) and at most 16 KB of text; anything else is refused instead of being altered.
-- `gen` prints only the link; `--show` prints the secret to stderr too.
+- `gen` prints only the link; `--show` prints the secret to stderr too. With `--short`/`--words` the hints on stderr never show the code, only stdout carries the link.
 - The passphrase is never accepted as an argument either (`--passphrase=...` is refused). `--passphrase` needs a terminal; with a piped secret use `--passphrase-file`.
 - `get -o` creates the target with mode 0600 and never overwrites or follows a symlink at the final name. A file's name is cleaned (no path parts, control or bidi characters, reserved Windows names) before it is used.
 - No telemetry, config files or update checks.
@@ -89,7 +101,7 @@ Security notes:
 | `public/theme-init.js` | Tiny synchronous script in `<head>` that applies a stored light/dark choice before first paint (no inline script, so the CSP holds) |
 | `functions/api/[[path]].ts` | Cloudflare Pages Function for `/api/*`; delegates to the router |
 | `src/worker/index.ts` | The API router, storing blobs in D1 |
-| `migrations/` | D1 schema (`secrets` table) |
+| `migrations/` | D1 schema (`secrets`, `stats` and, for short links, `burnt` tables) |
 | `src/shared/limits.ts` | Size and expiry limits used by both sides |
 | `src/worker/usage.ts`, `src/worker/usage-ae.ts`, `src/shared/usage.ts` | Daily usage totals: the router's `Usage` sink (no-op by default and when self-hosted), the Workers Analytics Engine adapter (binding `USAGE`, dataset `onetime_usage`), and the link kinds shared by the page and the CLI |
 | `tools/stats.mjs`, `tools/stats-core.mjs` | Prints the daily totals for the owner (not shipped; see Commands) |
@@ -102,9 +114,27 @@ Security notes:
 | `docs/self-hosting.md` | Self-hosting guide for operators |
 | `test/` | Vitest tests: the Cloudflare side runs inside the Workers runtime, `test/node/` runs in Node |
 
-API: `GET /api/limits` → `{ "maxFileBytes": 262144, "maxFileTtl": 3600, "maxTextBytes": 16384 }` (the file size in bytes, 0 when files are off, the longest life of a file in seconds, and the text size; hosted values here, a self-hosted server answers its settings; `no-store`); `POST /api/secrets?ttl=<seconds>` (body: blob, at most 262,562 bytes on the hosted service; blobs over 16,418 bytes may last at most `maxFileTtl` seconds (1 hour hosted), otherwise `409` with `maxTtl: 3600`) → `{ id }`; `GET /api/secrets/<id>` → exists or 404; `POST /api/secrets/<id>/reveal` → blob, then deleted. Optional, for the usage totals only: `kind=text|text-pass|file|file-pass` on create and reveal (anything else, or none, counts as `unknown`; it never causes an error or changes the answer), and `view=app` on `GET /api/limits`, which counts one page load when the browser sends `Sec-Fetch-Site: same-origin`. The hosted service counts `create` only on 201, `reveal` when the secret was handed over and `gone` when a reveal found nothing.
+API: `GET /api/limits` → `{ "maxFileBytes": 262144, "maxFileTtl": 3600, "maxTextBytes": 16384 }` (the file size in bytes, 0 when files are off, the longest life of a file in seconds, and the text size; hosted values here, a self-hosted server answers its settings; `no-store`); `POST /api/secrets?ttl=<seconds>` (body: blob, at most 262,562 bytes on the hosted service; blobs over 16,418 bytes may last at most `maxFileTtl` seconds (1 hour hosted), otherwise `409` with `maxTtl: 3600`) → `{ id }`; `GET /api/secrets/<id>` → exists or 404; `POST /api/secrets/<id>/reveal` → blob, then deleted; `PUT /api/secrets/<id>?ttl=<seconds>` stores a short secret under an id the client derived from its code (below). Optional, for the usage totals only: `kind=text|text-pass|file|file-pass` on create and reveal (anything else, or none, counts as `unknown`; it never causes an error or changes the answer), and `view=app` on `GET /api/limits`, which counts one page load when the browser sends `Sec-Fetch-Site: same-origin`. The hosted service counts `create` only on 201, `reveal` when the secret was handed over and `gone` when a reveal found nothing.
 
-Limits: 16 KB per text secret, 256 KB per file on the hosted service (a self-hosted server sets `ONETIME_MAX_FILE_BYTES`, up to 5 MiB; see `docs/self-hosting.md`). Files last at most 1 hour by default (self-hosting: `ONETIME_MAX_FILE_TTL`); the server cannot tell a small file from a text, so it enforces this only by size: it refuses any blob over 16,418 bytes with an expiry longer than 1 hour (`409`, `maxTtl: 3600`). Texts keep 1 hour, 1 day or 7 days. There is no per-IP rate limit (IPs are never stored). Instead, creating returns 503 while 20,000 secrets are stored, counting every secret not yet revealed (expired ones not yet purged count, but every create purges them first). While more than 80 % of that is in use (16,000), creating a link that lasts longer than 1 day is refused with `409` and `{"error": ..., "maxTtl": 86400}`; the web page and the CLI tell the sender and ask for a shorter expiry. The same rule applies against the operator's `ONETIME_MAX_STORED` when self-hosting. Stored bytes are capped too: all blobs together at most 400 MB, and blobs over 16,418 bytes (files over about 16 KB) are accepted only while the total stays at or below 200 MB, so texts keep their room. An attacker can fill that file budget, which blocks larger files for everyone for up to an hour; only a rate limit would fix that.
+`PUT /api/secrets/<id>?ttl=<seconds>&kind=<kind>` (short links; headers `Content-Type: application/octet-stream` and `If-None-Match: *`; body: a text-sized blob). It never overwrites. Answers, in the order they are checked:
+
+| Case | Answer |
+|---|---|
+| `<id>` is not a valid id | 404 |
+| no `If-None-Match: *` | 428 |
+| another Content-Type | 415 |
+| `ttl` missing or outside 60 to 604,800 | 400 |
+| `ttl` above 86,400 (1 day) | 409 `{ "error": ..., "maxTtl": 86400 }` |
+| body over 16,418 bytes (larger blobs are never accepted here) | 413 |
+| body of 28 bytes or less | 400 |
+| the id is stored, or kept as used (see below) | 412 `{ "error": "This code is taken" }` |
+| the store is full | 503 with `Retry-After: 300` |
+| counter row missing | 500 |
+| stored | 201 `{ "id": "<id>" }` (clients check that it is the id they sent) |
+
+Expired rows are purged before the insert, which is one capped SQL statement like the POST. `create` is counted only on 201. A server without short links answers any PUT with 405 and stores nothing; other methods on `/api/secrets/<id>` get 405 with `Allow: GET, PUT`. On 412 the page and the CLI draw a new code and try once more. Used ids are kept in the `burnt` table (migration `0004_short.sql`) until 7 days after the secret's expiry time, filled by a trigger when a short secret's row is deleted, and purged on later API requests.
+
+Limits: 16 KB per text secret, 256 KB per file on the hosted service (a self-hosted server sets `ONETIME_MAX_FILE_BYTES`, up to 5 MiB; see `docs/self-hosting.md`). Files last at most 1 hour by default (self-hosting: `ONETIME_MAX_FILE_TTL`); the server cannot tell a small file from a text, so it enforces this only by size: it refuses any blob over 16,418 bytes with an expiry longer than 1 hour (`409`, `maxTtl: 3600`). Texts keep 1 hour, 1 day or 7 days; short links at most 1 day. There is no per-IP rate limit (IPs are never stored). Instead, creating returns 503 while 20,000 secrets are stored, counting every secret not yet revealed (expired ones not yet purged count, but every create purges them first). While more than 80 % of that is in use (16,000), creating a link that lasts longer than 1 day is refused with `409` and `{"error": ..., "maxTtl": 86400}`; the web page and the CLI tell the sender and ask for a shorter expiry. The same rule applies against the operator's `ONETIME_MAX_STORED` when self-hosting. Stored bytes are capped too: all blobs together at most 400 MB, and blobs over 16,418 bytes (files over about 16 KB) are accepted only while the total stays at or below 200 MB, so texts keep their room. An attacker can fill that file budget, which blocks larger files for everyone for up to an hour; only a rate limit would fix that.
 
 ## Commands
 

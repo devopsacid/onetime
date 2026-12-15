@@ -29,10 +29,11 @@ Marks used on this page:
 8. [Updating](#updating)
 9. [Command-line client](#command-line-client)
 10. [Files](#files)
-11. [Abuse reports](#abuse-reports)
-12. [Settings reference](#settings-reference)
-13. [Troubleshooting](#troubleshooting)
-14. [What was tested](#what-was-tested)
+11. [Short links](#short-links)
+12. [Abuse reports](#abuse-reports)
+13. [Settings reference](#settings-reference)
+14. [Troubleshooting](#troubleshooting)
+15. [What was tested](#what-was-tested)
 
 ## Before you start
 
@@ -156,6 +157,8 @@ The proxy must:
   (Exact boundaries: the file plus up to 388 bytes of name and type must fit the class, so a file just below a round number may take the next class; the app answers 413 above its own limit either way, and `GET /api/limits` shows the setting.) With the ceiling, use 5.3 MB (`client_max_body_size 5300k`). The app allows an upload 60 seconds plus one second per 32 KiB of blob above a text blob (68 s at the default, 220 s at 5 MiB), so give the proxy a body timeout of at least 30 seconds between reads (nginx `client_body_timeout 30s`; Caddy needs none) and read/send timeouts towards the app of at least the app's timeout plus a little (nginx `proxy_read_timeout`/`proxy_send_timeout`: 80 s at the default, 230 s at 5 MiB; the deploy code derives them, see [deploy-architecture.md](deploy-architecture.md#5-tls-and-request-size)).
 - Files can be at most `ONETIME_MAX_FILE_BYTES` on a self-hosted server (default 256 KiB, ceiling 5 MiB; the hosted service uses 256 KiB). The page and the CLI ask the server for its limit (`GET /api/limits`) and refuse a larger file before uploading, so a client never sends what the server would refuse. Readers (page and CLI) open files up to 5 MiB from any server.
 
+- pass `PUT` requests to `/api/secrets/<id>` through, as well as `GET` and `POST`. Short links are stored with `PUT`; a proxy or firewall that allows only `GET` and `POST` breaks them (the page then reports an error and nothing is stored). The Caddy and nginx examples have no method filter.
+
 The app never reads `Host` or `X-Forwarded-*` headers, so the proxy needs no forwarding setup.
 
 ### Caddy
@@ -186,6 +189,8 @@ The site sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` 
 The app has no per-IP limit, because it keeps no IPs. Only the cap on stored secrets (20,000 by default) stops someone from filling it; when full, creating a secret answers 503.
 
 You can add rate limiting in the proxy (nginx `limit_req`, or a Caddy rate-limit plugin; both examples contain commented hints) **(not tested)**. The proxy then keeps client IPs in memory. That is a trade-off against "no IPs are kept", so say so on your privacy page if you do it.
+
+Without a rate limit, the table of used short-link ids (below) also grows with however many short links someone creates and opens; each row is a few dozen bytes and goes away 7 days after its secret's expiry time.
 
 ## Cloud VMs
 
@@ -260,6 +265,8 @@ The archive `onetime-data.tgz` in the current folder holds the database, and it 
 
 Database changes are applied automatically at start.
 
+An older server answers the short links' `PUT` with 405 and stores nothing: the page then says the server does not offer short links yet, and CLI 0.6.0 exits 5 with the same message. Short links need CLI 0.6.0; older versions report them as damaged without using them up.
+
 Update the server before you let anyone use a newer CLI or a newer copy of the page against it. A new blob format (version 2, padded to fixed sizes, with an optional passphrase) is up to 16,418 bytes; this version of the server accepts that, while an older server refuses blobs above 16,412 bytes with 413, which a new client produces for every secret above 4,092 bytes (the largest of the four padded sizes). An older instance's page also shows links of the new format as incomplete (nothing is used up). Links of the old format keep opening everywhere.
 
 With Compose, the same `docker compose up -d --build` command as in the quick start does steps 2 to 4. With plain Docker, stop and remove the old container (`docker stop onetime`, `docker rm onetime`), then run the build and run commands again. This update order **(not tested)** as a whole; the single commands are the ones from the sections above.
@@ -314,6 +321,12 @@ Memory: each upload in progress is held about three times in memory (under 1 MB 
 
 Without a rate limit, anyone can fill the file budget with one-day uploads; files over about 16 KB are then refused (503) until some expire or are opened. Texts keep working.
 
+## Short links
+
+Short links (a 12-character code or 6 words instead of a long link, text only, at most 1 day) need nothing to configure. The server stores them through `PUT /api/secrets/<id>` (the proxy must let `PUT` through, see above), counts that as an upload for `ONETIME_MAX_UPLOADS`, and refuses anything larger than a text or longer than 1 day. When a short secret is deleted (revealed or expired and purged), its id is kept in the `burnt` table, without any data, until 7 days after the secret's expiry time (at most 8 days after it was made), so nobody can store another secret under a code that was already used. The table is created by migration `0004_short.sql`, which runs automatically at start, and is purged on later API requests like expired secrets.
+
+Short links are weaker than normal links: whoever gets a copy of the database (the file, its WAL, a backup or a snapshot) can test code guesses offline against all short-link ids in it, including the kept ids of opened ones. Protect backups accordingly. The README and the how-it-works page give the numbers.
+
 ## Abuse reports
 
 If you offer the instance to other people, you are responsible for it, including what people send through it. Set `ONETIME_OPERATOR_CONTACT` so the privacy page's "Reporting abuse" section (`/privacy#abuse`) and the "Report abuse" link in the page footer lead to you. Without it, the section says the contact is not published. Whether running a public upload service brings legal duties where you are is for you to check; this guide is not legal advice.
@@ -325,6 +338,8 @@ node tools/burn-id.mjs https://onetime.example '<id or link>'
 ```
 
 It takes the id from an id, an `<id>.<key>` fragment or a full link, drops the key without printing or sending it, sends `POST /api/secrets/<id>/reveal`, throws the answer away and prints `deleted` or `not stored`. Exit codes: 0 for either answer, 2 usage, 5 network or server error. Ask reporters to send the link without its last part (the key).
+
+A short link has no separate id: the reporter has to send the code, which is also the key. Give the tool the 12-character code (`k7mq-x2fp-9dtw`, `s.<code>` or the whole link); it derives both possible ids on your machine (this takes about a second), sends only those, and never fetches or opens the secret. It does not read the 6-word spelling: ask the reporter for the 12 characters. Do not keep the code after the deletion.
 
 ## Settings reference
 
