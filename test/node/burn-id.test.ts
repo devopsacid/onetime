@@ -225,14 +225,52 @@ describe("tools/burn-id.mjs", () => {
       expect(again.status).toBe(412);
     });
 
-    it("refuses an unreadable code, and the word spelling, with exit 2 and sends nothing", async () => {
-      for (const input of ["s.k7mq-x2fp-9dtu", "s.k7mq-x2fp-9dt", "s.okay-episode-pen-uncle-resemble-total", "okay episode pen uncle resemble total"]) {
+    it.each([
+      ["s.<words>", () => "s.okay-episode-pen-uncle-resemble-total"],
+      ["bare words with spaces and capitals", () => "Okay episode PEN uncle resemble total"],
+      ["bare words with commas", () => "okay, episode, pen, uncle, resemble, total"],
+      ["words with %20 in a link", () => `${origin}/#s.okay%20episode%20pen%20uncle%20resemble%20total`],
+      ["words with dots", () => "#s.okay.episode.pen.uncle.resemble.total"],
+      ["words cut to their first 4 letters", () => "s.okay-epis-pen-uncl-resem-total"],
+    ])("takes %s: the same two ids as the characters, the words are never sent", async (_label, input) => {
+      await put(PLAIN_ID);
+      const r = await run([origin, input()]);
+      expect(r).toEqual({ code: 0, out: "deleted\n", err: "" });
+      expect(rows()).toBe(0);
+      expect(revealCalls()).toEqual([
+        { method: "POST", url: `/api/secrets/${PLAIN_ID}/reveal` },
+        { method: "POST", url: `/api/secrets/${PASS_ID}/reveal` },
+      ]);
+      expect(JSON.stringify(seen)).not.toMatch(/episode|epis/);
+    });
+
+    it("reads the list from the repo's own word list module, so the tool and the format cannot drift", () => {
+      expect(readFileSync(SCRIPT, "utf8")).toContain("src/web/wordlist.ts");
+    });
+
+    it("reports an unknown word by position and words that do not fit together, with exit 2 and nothing sent", async () => {
+      const unknown = await run([origin, "s.okay-episode-xyzzy-uncle-resemble-total"]);
+      expect(unknown.code).toBe(2);
+      expect(unknown.err).toMatch(/word 3 is not in the word list/i);
+      const misfit = await run([origin, "s.okay-episode-pen-uncle-resemble-woman"]);
+      expect(misfit.code).toBe(2);
+      expect(misfit.err).toMatch(/do not fit together/i);
+      const few = await run([origin, "s.okay-episode-pen-uncle-resemble"]);
+      expect(few.code).toBe(2);
+      for (const r of [unknown, misfit, few]) {
+        expect(r.out).toBe("");
+        expect(r.err).not.toMatch(/okay-episode|k7mq/);
+      }
+      expect(seen).toEqual([]);
+    });
+
+    it("refuses an unreadable code with exit 2 and sends nothing", async () => {
+      for (const input of ["s.k7mq-x2fp-9dtu", "s.k7mq-x2fp-9dt", "okay episode pen uncle resemble"]) {
         const r = await run([origin, input]);
         expect(r.code, input).toBe(2);
         expect(r.out).toBe("");
         expect(r.err).not.toContain("k7mq");
       }
-      expect((await run([origin, "s.okay-episode-pen-uncle-resemble-total"])).err).toMatch(/characters/);
       expect(seen).toEqual([]);
     });
   });
