@@ -304,6 +304,15 @@
           <div><button type="submit" id="reveal" class="button">Reveal secret</button></div>
           <p id="open-error" class="notice notice-error" role="alert" hidden></p>
         </form>
+        <details id="report" class="report" hidden>
+          <summary>Report abuse</summary>
+          <p class="hint">To report this secret, send the report id below. Never send the code.</p>
+          <div class="row">
+            <input id="report-id" type="text" readonly autocomplete="off" spellcheck="false" aria-label="Report id" />
+            <button type="button" class="button button-secondary" data-copy="report-id">Copy</button>
+          </div>
+          <p class="hint"><a href="/privacy#abuse">How to report</a></p>
+        </details>
       </section>
 
       <!-- Revealed -->

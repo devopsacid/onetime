@@ -135,6 +135,14 @@ export async function lookUpCode(code: string, deps: LookupDeps): Promise<CodeLo
   }
 }
 
+/**
+ * The id an abuse reporter can name instead of the code (the code is the key): the derived id of the variant that was found,
+ * from the lookup that already happened. Null unless exactly one secret was found.
+ */
+export function reportIdOf(lookup: CodeLookup): string | null {
+  return lookup.kind === "found" ? lookup.link.id : null;
+}
+
 export const NO_MATCH_TEXT =
   "No secret matches this code. Check it for typos. If it is right, it was already opened or has expired. Nothing was used up.";
 

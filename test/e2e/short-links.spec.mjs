@@ -350,5 +350,65 @@ for (const { name, browser } of browsers) {
         await a.close();
       }
     });
+
+    it("report id: shown for a short code (plain and passphrase) without the code, cleared on reveal and on leave; absent for a normal link", async () => {
+      const a = await session(browser);
+      const b = await session(browser);
+      try {
+        const made = await createShort(a, "report me");
+        const derived = await deriveFromCode(made.code);
+        b.watch(made.code, made.code.replaceAll("-", ""));
+        const page = await fillCode(b, made.code);
+        await visible(page, "view-open");
+        const report = page.locator("#report");
+        assert.equal(await report.isVisible(), true);
+        await report.locator("summary").click();
+        assert.equal(await page.locator("#report-id").inputValue(), derived.id);
+        assert.match(await page.locator("#report a").getAttribute("href"), /\/privacy#abuse$/);
+        const text = await report.innerText();
+        assert.equal(text.includes(made.code), false);
+        assert.equal(await statusOf(derived.id), 200, "showing it uses nothing up");
+        await page.locator("#reveal").click();
+        await visible(page, "view-revealed");
+        assert.equal(await page.locator("#report-id").inputValue(), "", "cleared after Reveal");
+        assert.equal(await report.isHidden(), true);
+
+        // passphrase variant shows idPassphrase; Back clears it
+        const pp = await createShort(a, "report pass", { passphrase: PASS });
+        const derivedPp = await deriveFromCode(pp.code);
+        const page2 = await fillCode(b, pp.code);
+        await visible(page2, "view-open");
+        assert.equal(await page2.locator("#report-id").inputValue(), derivedPp.idPassphrase);
+        await page2.goto("/how-it-works");
+        await page2.goBack();
+        await page2.waitForTimeout(300);
+        assert.equal(await page2.locator("#report-id").inputValue(), "");
+        assert.equal(await page2.locator("#report").isHidden(), true);
+
+        // a code that matches nothing shows no report line
+        const none = await fillCode(b, "0000-0000-0000");
+        await none.locator("#code-error").waitFor({ state: "visible" });
+        assert.equal(await none.locator("#report").isHidden(), true);
+
+        // normal link: nothing
+        const normal = await a.context.newPage();
+        await normal.goto("/");
+        await visible(normal, "view-create");
+        await normal.locator("#secret").fill("normal");
+        await normal.locator("#create-submit").click();
+        await visible(normal, "view-created");
+        const link = await normal.locator("#link").inputValue();
+        const opener = await b.context.newPage();
+        await opener.goto(link);
+        await visible(opener, "view-open");
+        assert.equal(await opener.locator("#report").isHidden(), true);
+        assert.equal(await opener.locator("#report-id").inputValue(), "");
+
+        await a.verify({ allowConsole: [/404/] });
+        await b.verify({ allowConsole: [/404/] });
+      } finally {
+        await Promise.all([a.close(), b.close()]);
+      }
+    });
   });
 }

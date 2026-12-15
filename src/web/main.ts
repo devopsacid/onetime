@@ -17,7 +17,7 @@ import {
 } from "./generate";
 import { validatePassphrase } from "./passphrase";
 import { createLatestGuard } from "./latest";
-import { NO_MATCH_TEXT, WORDLIST_FAILED_TEXT, codeProblemText, lookUpCode, openSecretGuarded, readCode } from "./open-flow";
+import { NO_MATCH_TEXT, WORDLIST_FAILED_TEXT, codeProblemText, lookUpCode, openSecretGuarded, readCode, reportIdOf } from "./open-flow";
 import { passphraseCreateEnabled, passphraseProblemText, planCreate } from "./passphrase-ui";
 import { buildLink, buildShortLink, parseFragment, parseShortFragment, type SecretLink } from "./link";
 import { spellAloud } from "./phonetic";
@@ -373,6 +373,13 @@ function setCreatedKind(short: boolean): void {
   }
 }
 
+/** The report id of a looked-up short code (never the code); empty and hidden for normal links. */
+function setReportId(id: string | null): void {
+  el<HTMLInputElement>("report-id").value = id ?? "";
+  el<HTMLDetailsElement>("report").hidden = id === null;
+  el<HTMLDetailsElement>("report").open = false;
+}
+
 function clearShortResult(): void {
   el<HTMLInputElement>("short-code").value = "";
   el("short-words").textContent = "";
@@ -411,6 +418,7 @@ async function showCreatedShort(code: string, passphrase: boolean): Promise<void
 }
 
 el("create-another").addEventListener("click", () => {
+  setReportId(null);
   el<HTMLInputElement>("link").value = "";
   resetFileInput();
   ppUse.checked = false;
@@ -534,6 +542,7 @@ el<HTMLFormElement>("open-form").addEventListener("submit", async (event) => {
       // The key has done its job: drop it from the address bar.
       history.replaceState(null, "", location.pathname);
       pending = null;
+      setReportId(null);
     }
   });
   revealButton.textContent = revealLabel(link.file);
@@ -645,8 +654,10 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")
 const routeGuard = createLatestGuard();
 
 /** Shows the open view for a secret that is known to exist (the Reveal button comes only from here). */
-function showOpen(parsed: SecretLink, short = false): void {
+function showOpen(parsed: SecretLink, reportId: string | null = null): void {
+  const short = reportId !== null;
   pending = parsed;
+  setReportId(reportId);
   openPass.value = "";
   el("open-passphrase").hidden = !parsed.passphrase;
   el("open-title").textContent = parsed.file
@@ -675,6 +686,7 @@ async function route(): Promise<void> {
   const ticket = routeGuard.next();
   el<HTMLTextAreaElement>("revealed").value = "";
   pending = null;
+  setReportId(null);
   releaseFile();
   clearPassphraseFields();
   const short = await readCode(() => parseShortFragment(location.hash));
@@ -687,7 +699,7 @@ async function route(): Promise<void> {
     showGone("Looking up the code…", "This takes a moment. Nothing is used up while the code is looked up.");
     const found = await lookUpCode(short.code, lookupDeps);
     if (!routeGuard.isCurrent(ticket)) return;
-    if (found.kind === "found") showOpen(found.link, true);
+    if (found.kind === "found") showOpen(found.link, reportIdOf(found));
     else if (found.kind === "none") showGone("No secret matches this code", NO_MATCH_TEXT);
     else showGone("Could not look up the code", `${LOOKUP_FAILED} Reload the page to try again.`);
     return;
@@ -750,7 +762,7 @@ el<HTMLFormElement>("code-form").addEventListener("submit", async (event) => {
     if (!routeGuard.isCurrent(ticket)) return;
     if (found.kind === "found") {
       codeInput.value = "";
-      showOpen(found.link, true);
+      showOpen(found.link, reportIdOf(found));
     } else if (found.kind === "none") {
       setError("code-error", NO_MATCH_TEXT);
       codeInput.focus();
@@ -775,6 +787,7 @@ function clearSensitive(): void {
   secretInput.value = "";
   openPass.value = "";
   codeInput.value = "";
+  setReportId(null);
   clearShortResult();
   clearPassphraseFields();
 }

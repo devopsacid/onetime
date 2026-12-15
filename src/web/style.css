@@ -1330,3 +1330,23 @@ a.button {
     letter-spacing: 0.02em;
   }
 }
+
+.report {
+  margin-top: 1.25rem;
+  font-size: 0.9rem;
+}
+
+.report summary {
+  cursor: pointer;
+  color: var(--muted, inherit);
+}
+
+.report .row {
+  flex-wrap: wrap;
+}
+
+.report input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-family: ui-monospace, monospace;
+}
