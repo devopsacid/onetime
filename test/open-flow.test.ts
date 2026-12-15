@@ -250,9 +250,9 @@ describe("lookUpCode (the variant probe)", () => {
 
 describe("codeProblemText", () => {
   it("has a plain text for every local error and tells which word is unknown", () => {
-    expect(codeProblemText({ error: "length" })).toBe("A code has 12 characters, or 6 words.");
-    expect(codeProblemText({ error: "character" })).toBe("This code has a character that cannot be in a code.");
-    expect(codeProblemText({ error: "count" })).toBe("A code has 12 characters, or 6 words.");
+    expect(codeProblemText({ error: "length" })).toBe("A code has 12 characters, like k7mq-x2fp-9dtw, or 6 words.");
+    expect(codeProblemText({ error: "character" })).toBe("This code has a character that cannot be in a code. Codes use only digits and the letters a to z, without u.");
+    expect(codeProblemText({ error: "count" })).toBe("A code has 12 characters, like k7mq-x2fp-9dtw, or 6 words.");
     expect(codeProblemText({ error: "word", position: 3 })).toBe("Word 3 is not in the word list.");
     expect(codeProblemText({ error: "check" })).toBe("These words do not fit together. Check them for typos.");
   });

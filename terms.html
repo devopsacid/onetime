@@ -82,7 +82,7 @@
     <main class="explainer">
       <h1>Terms of use</h1>
       <p class="lead">
-        Last updated 20 November 2026. These terms can change; the date shows the last change. Use the service only if
+        Last updated 15 December 2026. These terms can change; the date shows the last change. Use the service only if
         you accept them.
       </p>
 
@@ -155,14 +155,15 @@
         <ul class="plain-list">
           <!-- site:onetimepass -->
           <li>
-            On a valid report, the stored item is deleted by its id, without opening it. The key is never asked for and
-            never used.
+            On a valid report, the stored item is deleted by its id, without opening it. The key of a normal link is
+            never asked for and never used. A short link has no separate id: its code is used only to work out the id.
           </li>
           <!-- /site:onetimepass -->
           <!-- site:selfhost
           <li>
             On a valid report, the operator of this instance can delete the stored item by its id, without opening it.
-            The key is not needed for that.
+            The key of a normal link is not needed for that. A short link has no separate id: its code is used only to
+            work out the id.
           </li>
           site:selfhost -->
           <li>
@@ -203,6 +204,7 @@
           <li>Texts up to 16 KB. The sender picks 1 hour, 1 day or 7 days.</li>
           <li>One file per link, up to the limit of this instance: 256 KB unless the operator changed it, at most 5 MB (the operator can also turn files off). A file link lasts 1 hour, unless the operator allows longer.</li>
           site:selfhost -->
+          <li>A short link (a code instead of a long link) is for text only and lasts at most 1 day.</li>
           <li>A link works once: pressing Reveal deletes it. A wrong passphrase deletes it too.</li>
           <!-- site:onetimepass -->
           <li>

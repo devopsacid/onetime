@@ -143,9 +143,9 @@ export function codeProblemText(problem: Extract<CodeInput, { error: string }>):
   switch (problem.error) {
     case "length":
     case "count":
-      return "A code has 12 characters, or 6 words.";
+      return "A code has 12 characters, like k7mq-x2fp-9dtw, or 6 words.";
     case "character":
-      return "This code has a character that cannot be in a code.";
+      return "This code has a character that cannot be in a code. Codes use only digits and the letters a to z, without u.";
     case "word":
       return `Word ${problem.position} is not in the word list.`;
     case "check":

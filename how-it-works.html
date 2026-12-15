@@ -64,6 +64,22 @@
               },
               {
                 "@type": "Question",
+                "name": "What is a short link, and how safe is it?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "A short link carries a 12-character code, such as k7mq-x2fp-9dtw, that can also be written as 6 words. It is easier to write down or read aloud, and the recipient can type the code on the home page instead of opening a link. It works once like any other link, is for text only and lasts at most 1 day. It is weaker than a normal link: someone who gets hold of the stored data could, with a very large amount of computing power, guess codes and open some of the short links stored at that time. For anything that matters, add a passphrase or use a normal link."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "I mistyped a code. Is the secret gone?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. A wrong code finds nothing, so nothing is used up, and the right code still works. The page says “No secret matches this code”: check the code for typos. If it is right, the secret was already opened or has expired. When you type the 6 words, most typos are caught before anything is sent."
+                }
+              },
+              {
+                "@type": "Question",
                 "name": "Can I send a file?",
                 "acceptedAnswer": {
                   "@type": "Answer",
@@ -83,7 +99,7 @@
                 "name": "Can I check whether my link was opened?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes, without using it up. Open your own link and do not press “Reveal”, or run onetime status - and paste the link. If the secret is still waiting, you see the Reveal button; “no longer available” means it was revealed or has expired."
+                  "text": "Yes, without using it up. Open your own link (or, for a short link, enter the code on the home page) and do not press “Reveal”, or run onetime status - and paste the link. If the secret is still waiting, you see the Reveal button; “no longer available” means it was revealed or has expired."
                 }
               },
               {
@@ -175,6 +191,22 @@
               },
               {
                 "@type": "Question",
+                "name": "What is a short link, and how safe is it?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "A short link carries a 12-character code, such as k7mq-x2fp-9dtw, that can also be written as 6 words. It is easier to write down or read aloud, and the recipient can type the code on the home page instead of opening a link. It works once like any other link, is for text only and lasts at most 1 day. It is weaker than a normal link: someone who gets hold of the stored data could, with a very large amount of computing power, guess codes and open some of the short links stored at that time. For anything that matters, add a passphrase or use a normal link."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "I mistyped a code. Is the secret gone?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. A wrong code finds nothing, so nothing is used up, and the right code still works. The page says “No secret matches this code”: check the code for typos. If it is right, the secret was already opened or has expired. When you type the 6 words, most typos are caught before anything is sent."
+                }
+              },
+              {
+                "@type": "Question",
                 "name": "Can I send a file?",
                 "acceptedAnswer": {
                   "@type": "Answer",
@@ -194,7 +226,7 @@
                 "name": "Can I check whether my link was opened?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes, without using it up. Open your own link and do not press “Reveal”, or run onetime status - and paste the link. If the secret is still waiting, you see the Reveal button; “no longer available” means it was revealed or has expired."
+                  "text": "Yes, without using it up. Open your own link (or, for a short link, enter the code on the home page) and do not press “Reveal”, or run onetime status - and paste the link. If the secret is still waiting, you see the Reveal button; “no longer available” means it was revealed or has expired."
                 }
               },
               {
@@ -428,6 +460,35 @@
           page also sets <code>Referrer-Policy: no-referrer</code>, so the address is not passed to other sites either.
           The example above is made up.
         </p>
+
+        <h3 id="short-links">Short links</h3>
+        <p>A short link has a code instead of an id and a key.</p>
+        <figure class="anatomy">
+          <p class="anatomy-url">
+            <span class="u-origin">https://onetimepass.pages.dev/#</span><span class="u-format">s</span><span class="u-dot">.</span><span class="u-key">k7mq-x2fp-9dtw</span>
+          </p>
+          <figcaption class="visually-hidden">An example short link, split into its format and code.</figcaption>
+          <dl class="anatomy-parts">
+            <div class="part part-format">
+              <dt>Format</dt>
+              <dd><code>s</code> for a short link, with or without a passphrase.</dd>
+            </div>
+            <div class="part part-key">
+              <dt>Code</dt>
+              <dd>
+                12 characters. The same code can be written as 6 words: <code>okay</code> <code>episode</code>
+                <code>pen</code> <code>uncle</code> <code>resemble</code> <code>total</code>. Either spelling opens the
+                secret.
+              </dd>
+            </div>
+          </dl>
+        </figure>
+        <p>
+          The code is both the address and the key. Your browser turns it into the id and the key with a deliberately
+          slow calculation (PBKDF2-SHA-256 with 600,000 rounds, then HKDF), and sends only the id. The code itself is
+          never sent or stored. A short link is easier to write down or read aloud, but weaker than a normal link: see
+          <a href="#short-weaker">Short links are weaker</a>. The example is made up.
+        </p>
       </section>
 
       <section id="server" aria-labelledby="server-title">
@@ -436,7 +497,7 @@
           <div class="compare-card compare-stored">
             <h3>Stored, for each secret</h3>
             <ul class="ticks">
-              <li>A random id (128 bits)</li>
+              <li>An id (128 bits): random, or for a short link worked out from its code</li>
               <li>The encrypted data: a format byte, a flags byte, IV, ciphertext and authentication tag</li>
               <li>The expiry time</li>
             </ul>
@@ -462,6 +523,13 @@
               links without a format part (made by earlier versions of the page, or by older command-line
               copies from before this update) are not padded, so their stored size shows the exact length.
             </p>
+            <h3>Kept after a short link is deleted</h3>
+            <ul class="ticks">
+              <li>
+                Its id, without any data, until 7 days after the link’s expiry time. While it is kept, nobody can store
+                another secret under the same code.
+              </li>
+            </ul>
             <!-- site:onetimepass -->
             <h3>Stored by the secret site, not per secret</h3>
             <ul class="ticks">
@@ -475,6 +543,7 @@
               <li>Your secret or file in readable form, including a file’s name and type</li>
               <li>The key</li>
               <li>The passphrase</li>
+              <li>The code of a short link</li>
             </ul>
             <!-- site:onetimepass -->
             <h3>Not stored by the secret site</h3>
@@ -527,10 +596,10 @@
             <h3>If nobody opens the link</h3>
             <p>
               <!-- site:onetimepass -->
-              The sender picks 1 hour, 1 day or 7 days; a file lasts 1 hour.
+              The sender picks 1 hour, 1 day or 7 days; a short link lasts at most 1 day and a file 1 hour.
               <!-- /site:onetimepass -->
               <!-- site:selfhost
-              The sender picks 1 hour, 1 day or 7 days; a file lasts 1 hour, unless the operator of this instance allows longer.
+              The sender picks 1 hour, 1 day or 7 days; a short link lasts at most 1 day, and a file 1 hour, unless the operator of this instance allows longer.
               site:selfhost -->
               An expired secret is never handed out; this is checked on every
               read. Its encrypted data is removed on the next request to the service’s API after expiry (creating, checking
@@ -584,6 +653,36 @@
               long passphrase that you do not use anywhere else, and send it another way than the link. Either way the
               recipient sees that the secret is gone, which at least shows that the link was intercepted. If that
               happens, change the password or token you shared.
+            </p>
+          </li>
+          <li id="short-weaker">
+            <h3>Short links are weaker</h3>
+            <p>
+              A normal link’s key has 256 bits. A short link’s code has 60, and the id stored on the server is worked out
+              from it, so it can be used to test guesses. Whoever gets hold of the stored data
+              <!-- site:onetimepass -->
+              (for example through access to the database account, or to Cloudflare’s 7-day recovery history)
+              <!-- /site:onetimepass -->
+              <!-- site:selfhost
+              (for example through access to the server, its database files or backups)
+              site:selfhost -->
+              can try codes on their own computers, against all short links stored at that time at once. The slow
+              calculation makes each guess costly. By a rough estimate, guessing one chosen code would take a fast
+              graphics card more than a million years; but with about a thousand such cards and some 20,000 short links
+              stored, opening one of them, not one of the attacker’s choosing, could take about a month and a half.
+            </p>
+            <p>
+              <!-- site:onetimepass -->
+              Guessing through the site, without the stored data, is hopeless: a week of guesses at the most the service
+              can answer has a chance of less than one in a million.
+              <!-- /site:onetimepass -->
+              <!-- site:selfhost
+              Guessing through the site, without the stored data, is far slower, because every guess needs the slow
+              calculation and requests to the server.
+              site:selfhost -->
+              A short link lasts at most 1 day, so a code
+              written on paper is not useful for long. For anything that matters, add a passphrase, which has to be
+              guessed separately after the code, or use a normal link.
             </p>
           </li>
           <li>
@@ -689,6 +788,18 @@
             </p>
           </details>
           <details>
+            <summary>What is a short link, and how safe is it?</summary>
+            <p>
+              A short link carries a 12-character code, such as <code>k7mq-x2fp-9dtw</code>, that can also be written as 6 words. It is easier to write down or read aloud, and the recipient can type the code on the home page instead of opening a link. It works once like any other link, is for text only and lasts at most 1 day. It is weaker than a normal link: someone who gets hold of the stored data could, with a very large amount of computing power, guess codes and open some of the short links stored at that time. For anything that matters, add a passphrase or use a normal link.
+            </p>
+          </details>
+          <details>
+            <summary>I mistyped a code. Is the secret gone?</summary>
+            <p>
+              No. A wrong code finds nothing, so nothing is used up, and the right code still works. The page says “No secret matches this code”: check the code for typos. If it is right, the secret was already opened or has expired. When you type the 6 words, most typos are caught before anything is sent.
+            </p>
+          </details>
+          <details>
             <summary>Can I send a file?</summary>
             <p>
               <!-- site:onetimepass -->
@@ -708,7 +819,7 @@
           <details>
             <summary>Can I check whether my link was opened?</summary>
             <p>
-              Yes, without using it up. Open your own link and do not press “Reveal”, or run <code>onetime status -</code> and paste the link. If the secret is still waiting, you see the Reveal button; “no longer available” means it was revealed or has expired.
+              Yes, without using it up. Open your own link (or, for a short link, enter the code on the home page) and do not press “Reveal”, or run <code>onetime status -</code> and paste the link. If the secret is still waiting, you see the Reveal button; “no longer available” means it was revealed or has expired.
             </p>
           </details>
           <details>

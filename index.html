@@ -191,12 +191,12 @@
 
           <div id="short-create" class="passphrase-create" hidden>
             <div class="checks">
-              <label><input type="checkbox" id="short-use" aria-describedby="short-note" /> Short link (can be written by hand)</label>
+              <label><input type="checkbox" id="short-use" aria-describedby="short-note" /> Short link: a code you can write down or read aloud</label>
             </div>
             <p id="short-note" class="hint">
-              A 12-character code you can write down or read aloud. It is weaker than the normal link: someone who obtains
-              the stored data could, with a lot of computing power, guess codes. A passphrase makes it stronger. A short link
-              lasts at most 1 day.
+              The link becomes a 12-character code, also shown as 6 words. It is weaker than the normal link: someone who
+              gets hold of the stored data could, with a lot of computing power, guess codes. Add a passphrase for anything
+              that matters. A short link lasts at most 1 day.
             </p>
           </div>
 
@@ -220,7 +220,7 @@
         <form id="code-form" class="card code-card" novalidate data-nosnippet>
           <h2 id="code-title">Have a code?</h2>
           <div class="field">
-            <label for="code-input">Short code or 6 words</label>
+            <label for="code-input">Code: 12 characters or 6 words</label>
             <div class="copy-row">
               <input
                 id="code-input"
@@ -234,7 +234,7 @@
               />
               <button type="submit" id="code-submit" class="button">Open</button>
             </div>
-            <p id="code-hint" class="hint">For example k7mq-x2fp-9dtw. Opening only looks the code up: nothing is used up until you press Reveal.</p>
+            <p id="code-hint" class="hint">For example k7mq-x2fp-9dtw. Opening only looks the code up; nothing is used up until you press Reveal.</p>
           </div>
           <p id="code-error" class="notice notice-error" role="alert" hidden></p>
         </form>
@@ -260,13 +260,13 @@
             <details class="generator read-aloud">
               <summary>Read it aloud</summary>
               <div class="generator-body">
-                <p class="hint">Say each line, then pause. Digits are said as words.</p>
+                <p class="hint">Read one line at a time. Letters use the spelling alphabet (kilo for k); digits are said as words.</p>
                 <ol id="short-aloud" class="aloud-list"></ol>
                 <p class="hint">The 6 words, one by one:</p>
                 <ol id="short-words-list" class="aloud-list"></ol>
               </div>
             </details>
-            <p class="notice notice-info">Short links are weaker than the normal link and last at most 1 day. Use a passphrase for anything that matters.</p>
+            <p class="notice notice-info">A short link is weaker than the normal link and lasts at most 1 day. Use a passphrase for anything that matters.</p>
           </div>
           <div class="field">
             <label for="link">Link</label>
@@ -380,6 +380,12 @@
           <li>
             <strong>The key stays in the link.</strong>
             It sits after the <code>#</code>, a part browsers never send, so the server cannot read the secret.
+          </li>
+          <li>
+            <strong>Short links are weaker.</strong>
+            A short link’s code is the key. It is easy to write down or read aloud, but much shorter than a normal key, so
+            someone with the stored data and a lot of computing power could guess codes. Add a passphrase for anything that
+            matters.
           </li>
           <li>
             <strong>Works once.</strong>

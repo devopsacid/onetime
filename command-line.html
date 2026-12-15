@@ -120,6 +120,16 @@
             </dd>
           </div>
           <div>
+            <dt><code>onetime send --short</code></dt>
+            <dd>
+              Makes a short link instead of a normal one: <code>https://&lt;host&gt;/#s.k7mq-x2fp-9dtw</code>. The code can
+              be written down or read aloud and opened on the site’s home page or with <code>onetime get</code>.
+              <code>--words</code> puts the same code into the link as 6 words. Text only, at most 1 day
+              (<code>--ttl 1h</code> or <code>1d</code>), and weaker than a normal link: add a passphrase for anything that
+              matters. <code>gen</code> takes <code>--short</code> and <code>--words</code> too.
+            </dd>
+          </div>
+          <div>
             <dt><code>onetime send --file PATH</code></dt>
             <dd>
               Encrypts one file of up to 256 KB, its name included, and prints only the link. <code>--name NAME</code>
@@ -138,27 +148,30 @@
           <div>
             <dt><code>onetime get -</code></dt>
             <dd>
-              Asks you to paste the link, reveals the secret and uses the link up. If the link needs a passphrase, it asks
+              Asks you to paste the link or a short code (12 characters or 6 words), reveals the secret and uses it up. If
+              it needs a passphrase, it asks
               for it (or reads <code>--passphrase-file PATH</code>); a wrong one destroys the secret. A file is saved with
               <code>-o PATH</code>, or written to the output when you redirect it.
             </dd>
           </div>
           <div>
             <dt><code>onetime status -</code></dt>
-            <dd>Checks whether the link is still waiting, without using it up.</dd>
+            <dd>Checks whether the link or short code is still waiting, without using it up.</dd>
           </div>
         </dl>
         <p>Run <code>onetime --help</code> or <code>onetime gen --help</code> for all options.</p>
         <!-- site:onetimepass -->
         <p>
-          The current version is 0.5.0. Links made since 20 November 2026 need at least 0.3.0; older versions report
-          them as damaged without using them up. <code>onetime --version</code> shows your version.
+          The current version is 0.6.0. Short links need CLI 0.6.0; older versions report them as damaged without using
+          them up. Other links made since 20 November 2026 need at least 0.3.0. <code>onetime --version</code> shows
+          your version.
         </p>
         <!-- /site:onetimepass -->
         <!-- site:selfhost
         <p>
-          The current version of the command-line tool is 0.5.0. Links made with this version of the site need at least
-          0.3.0, and files over 1 MB need 0.4.0; older versions report such links as damaged without using them up.
+          The current version of the command-line tool is 0.6.0. Short links need CLI 0.6.0; older versions report them
+          as damaged without using them up. Other links made with this version of the site need at least 0.3.0, and
+          files over 1 MB need 0.4.0; older versions report such links as damaged without using them up too.
           <code>onetime --version</code> shows your version.
         </p>
         site:selfhost -->
@@ -181,6 +194,14 @@
 <pre class="code" tabindex="0" aria-label="Example: share a secret with a passphrase"><code>./onetime send --passphrase
 ./onetime send --passphrase-file passphrase.txt &lt; secret.txt</code></pre>
 
+        <h3>Make a short link</h3>
+        <p>
+          For a code you can write down or read aloud. Hints on the screen say how to open it, but never show the code:
+          it is the key, so it appears only in the link on standard output.
+        </p>
+<pre class="code" tabindex="0" aria-label="Example: make a short link"><code>./onetime send --short --ttl 1h
+./onetime gen --words --passphrase</code></pre>
+
         <h3>Send a file</h3>
         <p>Up to 256 KB, or the limit of the server you send to. The name and contents are encrypted on your computer.</p>
 <pre class="code" tabindex="0" aria-label="Example: send a file"><code>./onetime send --file report.pdf --ttl 1h
@@ -189,8 +210,11 @@ tar czf - notes | ./onetime send --file - --name notes.tar.gz</code></pre>
         <h3>Generate a password and share it</h3>
 <pre class="code" tabindex="0" aria-label="Example: generate a password and share it"><code>./onetime gen --type password --length 32</code></pre>
 
-        <h3>Open a link</h3>
-        <p>Paste the link when asked. This uses the link up, like the Reveal button.</p>
+        <h3>Open a link or a code</h3>
+        <p>
+          Paste the link, or type the short code, when asked. This uses it up, like the Reveal button. A code that
+          matches nothing uses nothing up, and a mistyped word is reported before anything is sent.
+        </p>
 <pre class="code" tabindex="0" aria-label="Example: open a link"><code>./onetime get -</code></pre>
 
         <h3>Save a file</h3>
@@ -210,14 +234,17 @@ tar czf - notes | ./onetime send --file - --name notes.tar.gz</code></pre>
         <h2 id="exit-codes-title">Exit codes</h2>
         <ul class="plain-list">
           <li><code>0</code> done.</li>
-          <li><code>1</code> the link is gone: already opened or expired.</li>
+          <li><code>1</code> the link is gone: already opened or expired. For a short code: no secret matches it.</li>
           <li>
             <code>2</code> usage error, also a missing passphrase, a target file that already exists, or a file link on
             a terminal without <code>-o</code>. Nothing is opened.
           </li>
-          <li><code>3</code> damaged or incomplete link. Nothing is opened.</li>
+          <li><code>3</code> damaged or incomplete link, or a short code with a wrong word. Nothing is opened.</li>
           <li><code>4</code> decryption failed, also after a wrong passphrase. The link is used up.</li>
-          <li><code>5</code> network or server error, or the file could not be written after it was opened.</li>
+          <li>
+            <code>5</code> network or server error (also a server without short links), or the file could not be written
+            after it was opened.
+          </li>
           <li><code>70</code> internal error.</li>
         </ul>
       </section>
@@ -229,8 +256,8 @@ tar czf - notes | ./onetime send --file - --name notes.tar.gz</code></pre>
             The secret is never taken as a command-line argument, so it stays out of shell history and process lists.
           </li>
           <li>
-            A link passed as an argument to <code>get</code> does end up in shell history. Use <code>onetime get -</code>
-            or open the link in a browser instead.
+            A link or code passed as an argument to <code>get</code> or <code>status</code> does end up in shell history.
+            Use <code>onetime get -</code> or open the link in a browser instead.
           </li>
           <li>No telemetry, no config files, no update checks.</li>
           <li>
