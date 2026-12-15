@@ -10,6 +10,8 @@
 //   info:     INFO_CSP in /*; 404 and every chunk it loads free of Google strings; how-it-works, privacy, terms, 404 present,
 //             no index, command-line, cli/, _routes.json or manifest; _redirects exact; no resource URL to the app origin.
 //   selfhost: strict CSP, no GA, owner data or onetimepass(-info) hosts (cli/ may name the project URL); all six pages.
+//   short links: with short-link code in the page the 2,048-word list must be one separate chunk under assets/ reached only by
+//             dynamic import (no URL inside); the info build has neither; cli/onetime.mjs holds the list inline and imports no local file.
 // All: every root-relative <a href> points into the build; no `site:` markers or {{placeholders}} left.
 // Usage: node tools/check-dist.mjs [dir] [--profile info]   (default dir: dist)
 
@@ -385,6 +387,57 @@ if (profile !== "selfhost") {
         problems.push('_routes.json: must include only "/api/*" (counters must never route pages through the Function)');
       }
     } else problems.push("app build: _routes.json is missing");
+  }
+}
+
+// Short links (docs/plans/short-links.md, section 13). The page loads the 2,048-word list as a separate chunk by dynamic import;
+// the CLI bundle holds it inline. Short-link code is recognised by its KDF label, the list by its first words.
+{
+  const LIST = /abandon\s+ability\s+able\s+about\s+above/;
+  const LABEL = "onetime short v1";
+  const rel = (file) => relative(process.cwd(), file);
+  const inCli = (file) => relative(root, file).split(/[\\/]/)[0] === "cli";
+  const scripts = textFiles(root).filter((file) => /\.m?js$/.test(file) && !inCli(file));
+  const content = new Map(scripts.map((file) => [file, readFileSync(file, "utf8")]));
+  const withList = scripts.filter((file) => LIST.test(content.get(file)));
+  const withCode = scripts.filter((file) => content.get(file).includes(LABEL));
+  if (profile === "info") {
+    for (const file of withList) problems.push(`${rel(file)}: the short-link word list in the info build (its pages never load it)`);
+    for (const file of withCode) problems.push(`${rel(file)}: short-link code in the info build (its pages never load it)`);
+  } else if (withCode.length > 0) {
+    const index = exists("index.html") ? readFileSync(join(root, "index.html"), "utf8") : "";
+    const entry = /<script[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/.exec(index)?.[1];
+    const entryPath = entry === undefined ? null : resolve(root, `.${entry.startsWith("/") ? "" : "/"}${entry}`);
+    if (withList.length === 0) problems.push("short-link code is present but the word list chunk is missing");
+    else if (withList.length > 1) problems.push(`the word list must be in exactly one chunk (found ${withList.map(rel).join(", ")})`);
+    for (const file of withList) {
+      const name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (entryPath !== null && resolve(file) === entryPath) problems.push(`${rel(file)}: the word list is in the entry chunk (it must be a separate chunk, loaded lazily)`);
+      if (!/(?:^|[\\/])assets[\\/]/.test(relative(root, file))) problems.push(`${rel(file)}: the word list chunk is outside assets/`);
+      const staticImport = new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*)["'][^"']*${escaped}["']`);
+      const dynamicImport = new RegExp(`\\bimport\\(\\s*["'\`][^"'\`]*${escaped}["'\`]`);
+      let dynamic = false;
+      for (const [other, text] of content) {
+        if (other === file) continue;
+        if (staticImport.test(text)) problems.push(`${rel(other)}: imports the word list chunk ${name} statically (it must be a dynamic import)`);
+        if (dynamicImport.test(text)) dynamic = true;
+      }
+      if (!dynamic) problems.push(`${rel(file)}: nothing loads the word list chunk with a dynamic import`);
+      for (const html of htmlFiles(root)) {
+        if (readFileSync(html, "utf8").includes(name)) problems.push(`${rel(html)}: names the word list chunk ${name} (a page must not load it up front)`);
+      }
+      if (/https?:\/\/|\/\/[a-z0-9.-]+\.[a-z]{2,}\//i.test(content.get(file))) problems.push(`${rel(file)}: a URL inside the word list chunk (external origin)`);
+    }
+  }
+  // The CLI bundle is one file: with short links it holds the list and imports nothing next to it.
+  const cli = join(root, "cli", "onetime.mjs");
+  if (profile !== "info" && existsSync(cli)) {
+    const text = readFileSync(cli, "utf8");
+    if (text.includes(LABEL)) {
+      if (!LIST.test(text)) problems.push("cli/onetime.mjs: short links without the word list inlined");
+      if (/\bimport\(\s*["'`]\.{1,2}\//.test(text) || /\bfrom\s*["']\.{1,2}\//.test(text)) problems.push("cli/onetime.mjs: imports a local file (the CLI must be a single file)");
+    }
   }
 }
 
