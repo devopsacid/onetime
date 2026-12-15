@@ -339,7 +339,7 @@ node tools/burn-id.mjs https://onetime.example '<id or link>'
 
 It takes the id from an id, an `<id>.<key>` fragment or a full link, drops the key without printing or sending it, sends `POST /api/secrets/<id>/reveal`, throws the answer away and prints `deleted` or `not stored`. Exit codes: 0 for either answer, 2 usage, 5 network or server error. Ask reporters to send the link without its last part (the key).
 
-A short link has no separate id: the reporter has to send the code, which is also the key. Give the tool the 12-character code (`k7mq-x2fp-9dtw`, `s.<code>` or the whole link); it derives both possible ids on your machine (this takes about a second), sends only those, and never fetches or opens the secret. It does not read the 6-word spelling: ask the reporter for the 12 characters. Do not keep the code after the deletion.
+A short link has no separate id: the reporter has to send the code, which is also the key. Give the tool the code as 12 characters (`k7mq-x2fp-9dtw`) or 6 words, bare, as `s.<code>` or as the whole link; it derives both possible ids on your machine (this takes about a second), sends only those, and never fetches or opens the secret. For words it reads the list from `src/web/wordlist.ts`, so run it from a checkout. Do not keep the code after the deletion.
 
 ## Settings reference
 

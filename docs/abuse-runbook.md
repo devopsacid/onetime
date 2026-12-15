@@ -44,16 +44,18 @@ Ground rules, always:
 A short link has no id in it: the id is derived from the code, and the code is also the key. So the reporter has to
 send the code, and the ground rules apply to it like to a key: never open the link, never store or forward the code.
 
-1. Ask for the **12-character spelling** (`k7mq-x2fp-9dtw`). `burn-id.mjs` does not read the 6-word spelling; the
-   sender's page shows both, and the recipient's link carries the characters unless it was made with `--words`. If
-   only the words exist, tell the owner (no converter is built yet).
+1. Take the code as the reporter sent it: the **12 characters** (`k7mq-x2fp-9dtw`) or the **6 words**
+   (`okay episode pen uncle resemble total`). `burn-id.mjs` reads both; for words it uses the list in
+   `src/web/wordlist.ts` of your checkout and checks them as the page does, so a misspelt word or words that do not
+   fit together stop with exit 2 before anything is sent. Copy the words as shown (the page's homophone spellings are
+   not read here).
 2. **Delete it:**
 
    ```sh
    node tools/burn-id.mjs https://onetimepass.pages.dev 's.k7mq-x2fp-9dtw'
    ```
 
-   It also takes `#s.<code>`, the whole link or the bare code (any case; `o`, `i`, `l` are read as `0`, `1`, `1`). It
+   It also takes `#s.<code>`, the whole link or the bare code, as characters or words (any case; `o`, `i`, `l` are read as `0`, `1`, `1`). It
    derives both possible ids (without and with a passphrase) on this machine, which takes about a second, and sends
    only those, one reveal each. The code is never sent or printed, and the answers are thrown away unread. It
    prints `deleted` if either id was stored, else `not stored` (opened, expired, or a mistyped code: a typo derives
