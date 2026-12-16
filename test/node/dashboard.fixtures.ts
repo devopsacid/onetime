@@ -30,6 +30,8 @@ export const d1Reply = (rows: unknown[]) => JSON.stringify({ data: { viewer: { a
 export const d1Row = (date: string, rowsRead: number, rowsWritten: number) => ({ sum: { readQueries: 50, writeQueries: 20, rowsRead, rowsWritten }, dimensions: { date } });
 export const storageReply = (rows: unknown[]) => JSON.stringify({ data: { viewer: { accounts: [{ d1StorageAdaptiveGroups: rows }] } }, errors: null });
 export const storageRow = (date: string, bytes: number) => ({ max: { databaseSizeBytes: bytes }, dimensions: { date } });
+export const aeReply = (rows: unknown[]) => JSON.stringify({ data: { viewer: { accounts: [{ workersAnalyticsEngineAdaptiveGroups: rows }] } }, errors: null });
+export const aeRow = (date: string, count: number) => ({ count, dimensions: { date } });
 export const gqlError = (message: string) => JSON.stringify({ data: null, errors: [{ message }] });
 
 export const gaReport = (dimension: string[][], metrics: number[][]) =>

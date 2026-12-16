@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  parseArgs, cfWindows, fetchFunctions, fetchD1, fetchCloudflare, readKeyFile, makeJwt, fetchGa, derive, collect, introspect, DashboardError, QUOTAS,
+  parseArgs, cfWindows, fetchFunctions, fetchD1, fetchAnalyticsEngine, fetchCloudflare, readKeyFile, makeJwt, fetchGa, derive, collect, introspect, DashboardError, QUOTAS,
 } from "../../tools/dashboard-core.mjs";
 import { StatsError, MAX_REPLY_BYTES } from "../../tools/stats-core.mjs";
 import { ROOT } from "./helpers";
@@ -172,13 +172,32 @@ describe("fetchD1", () => {
 });
 
 describe("fetchCloudflare", () => {
-  it("marks Analytics Engine writes as not exposed and keeps the other two independent", async () => {
+  it("keeps the three sources independent when Analytics Engine fails", async () => {
     const { fn } = fake(({ body }) => (body.includes("d1AnalyticsAdaptiveGroups") ? json(F.d1Reply([])) : json(F.gqlError("denied"))));
     const c = await fetchCloudflare({ env: cfEnv, days: 1, fetch: fn, now: NOW });
     expect(c.d1.available).toBe(true);
     expect(c.functions.available).toBe(false);
     expect(c.analyticsEngine.available).toBe(false);
-    expect(c.analyticsEngine.reason).toMatch(/not exposed|not verified/i);
+  });
+  it("reports Analytics Engine data points per day", async () => {
+    const { fn } = fake(({ body }) => json(body.includes("workersAnalyticsEngineAdaptiveGroups") ? F.aeReply([F.aeRow("2026-12-10", 1234), F.aeRow("2026-12-09", 10)]) : F.gqlError("x")));
+    const c = await fetchCloudflare({ env: cfEnv, days: 2, fetch: fn, now: NOW });
+    expect(c.analyticsEngine).toEqual({ available: true, dataset: "onetime_usage", days: [{ day: "2026-12-08", points: 0 }, { day: "2026-12-09", points: 10 }, { day: "2026-12-10", points: 1234 }] });
+  });
+});
+
+describe("fetchAnalyticsEngine", () => {
+  it("filters on the dataset and drops malformed rows", async () => {
+    const { fn, calls } = fake(() => json(F.aeReply([F.aeRow("2026-12-10", 5), F.aeRow("garbage", 5), F.aeRow("2026-12-10", -1), null])));
+    const s = await fetchAnalyticsEngine({ env: cfEnv, days: 1, fetch: fn, now: NOW });
+    expect(s.days.at(-1)).toEqual({ day: "2026-12-10", points: 5 });
+    expect(calls[0].body).toContain('dataset: \\"onetime_usage\\"');
+  });
+  it("is unavailable without env or on an error, without leaking the token", async () => {
+    expect((await fetchAnalyticsEngine({ env: {}, days: 1, fetch: fake(() => json("{}")).fn, now: NOW })).available).toBe(false);
+    const s = await fetchAnalyticsEngine({ env: cfEnv, days: 1, fetch: fake(() => json(F.gqlError("nope " + TOKEN))).fn, now: NOW });
+    expect(s.available).toBe(false);
+    expect(JSON.stringify(s)).not.toContain(TOKEN);
   });
 });
 
@@ -196,6 +215,26 @@ describe("introspect", () => {
     expect(Object.keys(out)).toEqual(["pagesFunctionsInvocationsAdaptiveGroups"]);
     expect(out.pagesFunctionsInvocationsAdaptiveGroups.fields).toEqual(["sum", "dimensions"]);
     expect(calls.length).toBeGreaterThan(1);
+  });
+  it("walks real-shaped nested refs, long type names and scalar fields without throwing", async () => {
+    const t = (name: string | null, kind = "OBJECT", of: unknown = null) => ({ name, kind, ofType: of });
+    const long = "ViewerAccountPagesFunctionsInvocationsAdaptiveGroupsQuantilesAndSomethingVeryLongIndeedXXXXXXXXXXXXXX";
+    expect(long.length).toBeGreaterThan(80);
+    const { fn } = fake((call) => {
+      const body = JSON.parse(call.body).query as string;
+      const reply = (fields: unknown) => json(JSON.stringify({ data: { __type: { fields } } }));
+      if (body.includes("__schema")) return json(JSON.stringify({ data: { __schema: { queryType: { fields: [{ name: "viewer", type: t("Viewer") }] } } } }));
+      if (body.includes('__type(name: "Viewer")')) return reply([{ name: "accounts", type: t(null, "NON_NULL", t(null, "LIST", t(null, "NON_NULL", t("Account")))) }]);
+      if (body.includes('__type(name: "Account")')) return reply([{ name: "workersAnalyticsEngineAdaptiveGroups", type: t(null, "LIST", t(null, "NON_NULL", t("AEGroup"))) }, { name: "pagesFunctionsInvocationsAdaptiveGroups", type: t(null, "LIST", t(null, "NON_NULL", t("PF"))) }]);
+      if (body.includes('__type(name: "AEGroup")')) return reply([{ name: "count", type: t("Float", "SCALAR") }, { name: "confidence", type: t(null, "NON_NULL", t("Confidence", "SCALAR")) }, { name: "dimensions", type: t("AEDim") }]);
+      if (body.includes('__type(name: "PF")')) return reply([{ name: "quantiles", type: t(long) }, { name: "min", type: t(null, "NON_NULL", t(null, "LIST", t(null, "NON_NULL", t(null, "LIST", t("Scalarish", "SCALAR"))))) }]);
+      if (body.includes(`__type(name: "${long}")`)) return reply([{ name: "cpuTimeP50", type: t("Float", "SCALAR") }]);
+      if (body.includes('__type(name: "AEDim")')) return reply([{ name: "date", type: t("Date", "SCALAR") }]);
+      return reply(null); // a scalar has no fields
+    });
+    const out = await introspect({ env: cfEnv, fetch: fn });
+    expect(out.workersAnalyticsEngineAdaptiveGroups).toEqual({ fields: ["count", "confidence", "dimensions"], dimensions: ["date"] });
+    expect(out.pagesFunctionsInvocationsAdaptiveGroups.quantiles).toEqual(["cpuTimeP50"]);
   });
   it("says so when the token cannot introspect", async () => {
     const { fn } = fake(() => json(F.gqlError("introspection is disabled")));
@@ -412,6 +451,15 @@ describe("tools/dashboard-data.mjs", () => {
     const s = JSON.parse(r.out);
     expect(s.meta.sources.usage).toBe(false);
     expect(s.usage.available).toBe(false);
+  });
+  it("makes an existing --out file 0600 too", async () => {
+    const out = join(dir, "old.json");
+    writeFileSync(out, "old");
+    chmodSync(out, 0o644);
+    const r = await run(["--days", "1", "--out", out], {});
+    expect(r.code).toBe(0);
+    const { statSync } = await import("node:fs");
+    expect(statSync(out).mode & 0o777).toBe(0o600);
   });
   it("writes --out with mode 0600", async () => {
     const out = join(dir, "snap.json");
