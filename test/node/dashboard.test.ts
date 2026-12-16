@@ -191,7 +191,7 @@ describe("fetchAnalyticsEngine", () => {
     const { fn, calls } = fake(() => json(F.aeReply([F.aeRow("2026-12-10", 5), F.aeRow("garbage", 5), F.aeRow("2026-12-10", -1), null])));
     const s = await fetchAnalyticsEngine({ env: cfEnv, days: 1, fetch: fn, now: NOW });
     expect(s.days.at(-1)).toEqual({ day: "2026-12-10", points: 5 });
-    expect(calls[0].body).toContain('dataset: \\"onetime_usage\\"');
+    expect(calls[0]?.body).toContain('dataset: \\"onetime_usage\\"');
   });
   it("is unavailable without env or on an error, without leaking the token", async () => {
     expect((await fetchAnalyticsEngine({ env: {}, days: 1, fetch: fake(() => json("{}")).fn, now: NOW })).available).toBe(false);
@@ -355,6 +355,10 @@ describe("derive", () => {
     functions: { available: true, days: [{ day: "2026-12-08", requests: 50_000, errors: 500 }, { day: "2026-12-09", requests: 20_000, errors: 0 }] },
     d1: { available: true, days: [{ day: "2026-12-08", rowsRead: 1_000_000, rowsWritten: 25_000 }, { day: "2026-12-09", rowsRead: 0, rowsWritten: 0 }] },
   };
+  it("reports Analytics Engine points against the 100,000 per day", () => {
+    const d = derive({ usage, cloudflare: { ...cloudflare, analyticsEngine: { available: true, days: [{ day: "2026-12-08", points: 25_000 }] } } });
+    expect(d.quota.analyticsEnginePoints.perDay[0]).toEqual({ day: "2026-12-08", used: 25_000, limit: 100_000, share: 0.25 });
+  });
   it("computes rates, shares, quota use, error rate and peaks", () => {
     const d = derive({ usage, cloudflare });
     expect(d.usage.totals).toMatchObject({ views: 50, created: 20, revealed: 11, gone: 2 });
@@ -366,6 +370,7 @@ describe("derive", () => {
     expect(d.quota.d1RowsRead.perDay[0].share).toBe(0.2);
     expect(d.quota.d1RowsWritten.perDay[0].share).toBe(0.25);
     expect(d.quota.d1RowsWritten.maxShare).toBe(0.25);
+    expect(d.quota.analyticsEnginePoints).toBeNull();
     expect(d.errors).toMatchObject({ requests: 70_000, errors: 500 });
     expect(d.errors.rate).toBeCloseTo(500 / 70_000, 6);
     expect(d.peaks.views).toEqual({ day: "2026-12-09", n: 40 });

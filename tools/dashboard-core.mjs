@@ -8,7 +8,7 @@ import { fetchStats, MAX_DAYS, readCapped, StatsError } from "./stats-core.mjs";
 export const DEFAULT_DAYS = 14;
 export const D1_DATABASE_ID = "20cbacad-c40a-4e7b-9a0e-3203078ecb3b";
 // Free-plan daily quotas (CLAUDE.md "Known open points", Cloudflare Workers and D1 pricing).
-export const QUOTAS = { functionsRequestsPerDay: 100_000, d1RowsReadPerDay: 5_000_000, d1RowsWrittenPerDay: 100_000 };
+export const QUOTAS = { functionsRequestsPerDay: 100_000, d1RowsReadPerDay: 5_000_000, d1RowsWrittenPerDay: 100_000, analyticsEnginePointsPerDay: 100_000 };
 const CF_GRAPHQL = "https://api.cloudflare.com/client/v4/graphql";
 const GA_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GA_SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
@@ -233,21 +233,51 @@ export async function fetchCloudflare(opts) {
   return {
     functions,
     d1,
-    // The documented GraphQL pages list workersAnalyticsEngineAdaptiveGroups only for zone Workers, with no field list; not verified for Pages.
-    analyticsEngine: unavailable("not exposed: no verified GraphQL dataset for Analytics Engine write counts (run with --introspect to look)"),
+    analyticsEngine: await fetchAnalyticsEngine(opts),
   };
 }
 
+const AE_DATASET = "onetime_usage";
+
+/** Analytics Engine data points written to `onetime_usage` per UTC day (workersAnalyticsEngineAdaptiveGroups, verified 2026-12-16). */
+export async function fetchAnalyticsEngine({ env, days, fetch: doFetch = fetch, now = new Date() }) {
+  let account;
+  try {
+    ({ account } = cfCredentials(env));
+  } catch (error) {
+    return unavailable(reasonOf(error));
+  }
+  const query = `{ viewer { accounts(filter: {accountTag: "${account}"}) { workersAnalyticsEngineAdaptiveGroups(limit: 10000, filter: {dataset: "${AE_DATASET}", date_geq: "${dayOf(new Date(now.getTime() - days * DAY_MS))}", date_leq: "${dayOf(now)}"}) { count dimensions { date } } } } }`;
+  let rows;
+  try {
+    rows = accountNode(await cfGraphql(env, query, doFetch), "workersAnalyticsEngineAdaptiveGroups");
+  } catch (error) {
+    return unavailable(reasonOf(error));
+  }
+  const byDay = new Map(dayList(days, now).map((day) => [day, { day, points: 0 }]));
+  for (const row of rows) {
+    const date = row?.dimensions?.date;
+    const target = typeof date === "string" ? byDay.get(date) : undefined;
+    const count = int(row?.count);
+    if (target !== undefined && count !== null) target.points += count;
+  }
+  return { available: true, dataset: AE_DATASET, days: [...byDay.values()] };
+}
+
+const TYPE_NAME = /^[A-Za-z0-9_]{1,200}$/;
+/** Name of the object type behind NON_NULL/LIST wrappers; null for scalars, enums, unnamed or oddly named types. */
 const baseType = (type) => {
-  for (let t = type; t; t = t.ofType) if (typeof t.name === "string") return t.name;
-  return null;
+  let t = type;
+  for (let i = 0; i < 8 && t && typeof t === "object" && t.name == null; i++) t = t.ofType;
+  if (!t || typeof t.name !== "string" || !TYPE_NAME.test(t.name)) return null;
+  return t.kind === "SCALAR" || t.kind === "ENUM" ? null : t.name;
 };
-const TYPE_REF = "name kind ofType { name kind ofType { name kind ofType { name kind } } }";
+const TYPE_REF = "name kind ofType { name kind ofType { name kind ofType { name kind ofType { name kind ofType { name kind } } } } }";
 
 /** Field names (never values) of the Cloudflare datasets this tool uses, so a wrong guess can be fixed. */
 export async function introspect({ env, fetch: doFetch = fetch }) {
   const fieldsOf = async (typeName) => {
-    if (!/^[A-Za-z0-9_]{1,80}$/.test(typeName)) throw new DashboardError("unexpected type name");
+    if (typeof typeName !== "string" || !TYPE_NAME.test(typeName)) throw new DashboardError("unexpected type name");
     const data = await cfGraphql(env, `{ __type(name: "${typeName}") { fields { name type { ${TYPE_REF} } } } }`, doFetch);
     const fields = data?.__type?.fields;
     if (!Array.isArray(fields)) throw new DashboardError("introspection is not allowed for this token");
@@ -267,7 +297,14 @@ export async function introspect({ env, fetch: doFetch = fetch }) {
     const fields = await fieldsOf(nodeType);
     const entry = { fields: fields.map((f) => f.name) };
     for (const f of fields) {
-      if (["sum", "max", "quantiles", "dimensions", "avg"].includes(f.name) && baseType(f.type) !== null) entry[f.name] = (await fieldsOf(baseType(f.type))).map((x) => x.name);
+      const inner = baseType(f.type);
+      if (["sum", "max", "min", "quantiles", "dimensions", "avg"].includes(f.name) && inner !== null) {
+        try {
+          entry[f.name] = (await fieldsOf(inner)).map((x) => x.name);
+        } catch (error) {
+          if (!(error instanceof DashboardError)) throw error; // one unreadable sub-type must not hide the others
+        }
+      }
     }
     result[dataset.name] = entry;
   }
@@ -456,6 +493,7 @@ function quotaSection(days, pick, limit) {
 export function derive({ usage, cloudflare, ga }) {
   const fn = cloudflare?.functions?.available ? cloudflare.functions.days : null;
   const d1 = cloudflare?.d1?.available ? cloudflare.d1.days : null;
+  const ae = cloudflare?.analyticsEngine?.available ? cloudflare.analyticsEngine.days : null;
   const u = usage?.available ? usage.days : null;
   const g = ga?.available ? ga.days : null;
 
@@ -477,10 +515,11 @@ export function derive({ usage, cloudflare, ga }) {
     };
   }
 
-  const quota = fn === null && d1 === null ? null : {
+  const quota = fn === null && d1 === null && ae === null ? null : {
     functionsRequests: fn === null ? null : quotaSection(fn, (d) => d.requests, QUOTAS.functionsRequestsPerDay),
     d1RowsRead: d1 === null ? null : quotaSection(d1, (d) => d.rowsRead, QUOTAS.d1RowsReadPerDay),
     d1RowsWritten: d1 === null ? null : quotaSection(d1, (d) => d.rowsWritten, QUOTAS.d1RowsWrittenPerDay),
+    analyticsEnginePoints: ae === null ? null : quotaSection(ae, (d) => d.points, QUOTAS.analyticsEnginePointsPerDay),
   };
 
   let errors = null;

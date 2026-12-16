@@ -4,7 +4,7 @@
 snapshot of usage, operational and info-site marketing numbers. It is a private, local tool of the owner: not shipped
 in any dist, nothing added to the app or the info site. Logic: `tools/dashboard-core.mjs` (pure, tested in
 `test/node/dashboard.test.ts` with fixture replies); the entry point is a thin wrapper. Status: written against the
-documentation and fixtures, **not yet run against the real APIs** (see "Not verified").
+documentation and fixtures; the Cloudflare datasets and fields were checked against the real account on 2026-12-16 (see "Verified and not verified").
 
 ## Sources
 
@@ -16,12 +16,12 @@ section; the rest still works.
 | `usage` | Workers Analytics Engine SQL API, dataset `onetime_usage` (via `stats-core.mjs`) | `ONETIME_STATS_ACCOUNT_ID`, `ONETIME_STATS_TOKEN` |
 | `cloudflare.functions` | GraphQL Analytics API `pagesFunctionsInvocationsAdaptiveGroups`, fallback `workersInvocationsAdaptive` (script names `pages-worker--...`) | same |
 | `cloudflare.d1` | GraphQL `d1AnalyticsAdaptiveGroups` (rows read and written, queries) and `d1StorageAdaptiveGroups` (size), database `onetime` | same |
-| `cloudflare.analyticsEngine` | none verified: always unavailable | none |
+| `cloudflare.analyticsEngine` | GraphQL `workersAnalyticsEngineAdaptiveGroups` (`count` per `date`, filter `dataset: "onetime_usage"`): data points written per day, against the free 100,000 per day | same |
 | `ga` | GA4 Data API `runReport` for the info site | `ONETIME_GA_PROPERTY_ID` (digits), `ONETIME_GA_KEY_FILE` (path) |
 
 Fixed hosts only: `api.cloudflare.com`, `oauth2.googleapis.com`, `analyticsdata.googleapis.com`. Redirects are refused,
 every reply is capped at 1 MiB, errors never contain a token, header, key or reply body. Arguments that look like
-tokens are refused (exit 2). `--out` writes the file with mode 0600.
+tokens are refused (exit 2). `--out` writes a fresh file with mode 0600 and renames it over the target, so an existing file ends up 0600 too.
 
 ## Create the Cloudflare token
 
@@ -73,13 +73,18 @@ creates (kind `unknown` is in no share). Quotas are the free plan: 100,000 Funct
 and 100,000 rows written per day. `weekOverWeek` is the last 7 entries against the 7 before (including today's partial
 day), `null` below 14 entries (`--days 13` or more).
 
-## Not verified
+## Verified and not verified
 
-- The field names of `pagesFunctionsInvocationsAdaptiveGroups` (the docs list the dataset but not its fields; the query
-  assumes the `workersInvocationsAdaptive` shape: `sum { requests errors subrequests }`, `quantiles { cpuTimeP50
-  cpuTimeP99 }`, `dimensions { datetime status }`) and of `d1StorageAdaptiveGroups` (`max { databaseSizeBytes }`).
-  If a query is refused, the section says so and the fallback dataset is tried. `--introspect` prints the field names
-  of these datasets (names only) so the query can be corrected.
-- That `cpuTime` is in microseconds, and that Pages Functions show up in `workersInvocationsAdaptive` as `pages-worker--...`.
-- Analytics Engine write counts: no GraphQL dataset with a documented field list; the section is always unavailable.
+Verified against the real account on 2026-12-16: the datasets `pagesFunctionsInvocationsAdaptiveGroups` (sum
+`requests errors subrequests ...`, quantiles `cpuTimeP50 ... P99`, dimensions `date datetime* scriptName status
+usageModel`), `d1AnalyticsAdaptiveGroups`, `d1StorageAdaptiveGroups` (`max { databaseSizeBytes }`),
+`workersAnalyticsEngineAdaptiveGroups` (`count`, `confidence`, dimensions `dataset date datetime*`) and
+`workersInvocationsAdaptive`. CPU time is in microseconds. `--introspect` prints dataset and field names only, if the
+schema changes.
+
+- GA4 days follow the property's time zone, not UTC, so GA rows can shift by one day at the edges against the other
+  sources.
+- "Last 7 days" in `weekOverWeek` includes today, which is partial, so the latest week reads low until the day ends.
+- The Analytics Engine `count` is taken as the number of data points written; it is not cross-checked against the
+  quota page.
 - GA `runReport` on a property with little data (rows are missing for quiet days; the tool fills zeros).
