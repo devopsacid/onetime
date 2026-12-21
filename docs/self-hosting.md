@@ -39,7 +39,7 @@ Marks used on this page:
 
 You need:
 
-- **Docker** (with Compose for the quick start), **or Node.js 22.13 or newer** for running without Docker. Node 24 or newer is recommended. The Docker image uses Node 26.
+- **Docker** (with Compose for the quick start), **or Node.js 22.13 or newer** for running without Docker (installing dependencies and building from source needs 22.19 or newer). Node 24 or newer is recommended. The Docker image uses Node 26.
   - On Node 22 the server prints `ExperimentalWarning: SQLite is an experimental feature` at start. It is harmless. Node 24 does not print it.
 - **HTTPS.** Browsers only allow the page's encryption (`crypto.subtle`) in a secure context. Over plain http the page works only on `localhost`. For any other address, put a reverse proxy with a certificate in front.
 - **A domain name** that points to your host, so the proxy can get a public certificate.
@@ -110,7 +110,7 @@ Use this if you run Node directly on the host. The unit `deploy/onetime.service`
 /opt/onetime/migrations/
 ```
 
-Build on a Linux machine with Node 22.13+ and glibc (Debian, Ubuntu, Fedora and similar), then copy the three folders and install the unit. `pnpm install` fetches the `workerd` binary used by the test tooling, and that binary needs glibc. On an Alpine (musl) host, build with Docker instead (see [Docker without Compose](#docker-without-compose)), or build on a glibc machine and copy the three folders: running the server needs only Node **(not tested on an Alpine host)**.
+Build on a Linux machine with Node 22.19+ and glibc (Debian, Ubuntu, Fedora and similar), then copy the three folders and install the unit. `pnpm install` fetches the `workerd` binary used by the test tooling, and that binary needs glibc. On an Alpine (musl) host, build with Docker instead (see [Docker without Compose](#docker-without-compose)), or build on a glibc machine and copy the three folders: running the server needs only Node 22.13+ **(not tested on an Alpine host)**.
 
 ```sh
 pnpm install --frozen-lockfile

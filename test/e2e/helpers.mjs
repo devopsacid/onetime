@@ -10,10 +10,11 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 
 export const ORIGIN = process.env.E2E_ORIGIN;
 
+if (!ORIGIN) throw new Error("E2E_ORIGIN is not set: run `pnpm e2e` (test/e2e/run.mjs starts the server)");
+
 // Chromium without the Topics API warns about the header's browsing-topics=(). The header stays (check-dist requires
 // it, older Chrome still has the API), so exactly this line is ignored.
 const TOPICS_WARNING = "warning: Error with Permissions-Policy header: Unrecognized feature: 'browsing-topics'.";
-if (!ORIGIN) throw new Error("E2E_ORIGIN is not set: run `pnpm e2e` (test/e2e/run.mjs starts the server)");
 
 const bundled = await build({
   stdin: {

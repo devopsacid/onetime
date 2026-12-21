@@ -46,7 +46,7 @@ docker push registry.example.com/onetime:2026-11-20      # then use the digest, 
 docker save registry.example.com/onetime:2026-11-20 -o onetime-image.tar   # onetime_image_archive, no registry needed
 ```
 
-systemd mode, build the bundle on a glibc Linux machine with Node 22.13+:
+systemd mode, build the bundle on a glibc Linux machine with Node 22.19+:
 
 ```sh
 pnpm install --frozen-lockfile

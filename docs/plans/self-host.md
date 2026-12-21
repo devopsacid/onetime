@@ -458,6 +458,11 @@ Verification results (Docker 26.1.4, Node 22.22.1 on the host, `node:24-alpine` 
 
 Not tested: systemd start of the unit, `chown 1000` for bind mounts, certbot/acme.sh, proxy rate limiting, corepack on a bare host (it ran in the Docker build), AWS, Azure, arm64 images, a public CA certificate with Caddy.
 
+## Deviations (dependency update, 2026-12-21)
+
+- Docker moved from Node 24 to Node 26 in both stages (supersedes the Node 24 image in this plan). Node 26 images ship no corepack, so the build stage installs it with `npm install -g corepack@0.37.0`.
+- Installing dependencies and building from source now needs Node 22.19+ (wrangler and miniflare `engines`); running the server still needs 22.13+.
+
 ## Deviations (fix round 2, 2026-11-19)
 
 - 304 (3.4): live sends no `ETag`, and for files without a `Cache-Control` rule no `Cache-Control`, on a 304 (checked with curl on `/robots.txt` and `/how-it-works`). The Node server keeps both. RFC 9110 section 15.4.5 says a 304 should carry the headers a 200 would have, so a cache can update its stored entry; sending `ETag` and `Cache-Control` is safe and more correct. The table in 3.4 now says so; `test/node/static.test.ts` pins it.

@@ -141,6 +141,8 @@ Limits: 16 KB per text secret, 256 KB per file on the hosted service (a self-hos
 
 ## Commands
 
+Installing dependencies, building and testing need Node 22.19 or newer.
+
 ```sh
 pnpm install
 pnpm db:migrate:local   # once: create the local D1 database (.wrangler/state)
@@ -166,7 +168,7 @@ The information site is a second Pages project, `onetimepass-info` (static only:
 
 ## Self-hosting
 
-You can run your own copy on a Linux host or VM: one Node process with one SQLite file (Docker, or Node 22.13 or newer), behind a reverse proxy that provides HTTPS. HTTPS is required, because browsers allow the encryption only in a secure context (plain http works only on `localhost`). Run one instance only, and keep the database off network filesystems.
+You can run your own copy on a Linux host or VM: one Node process with one SQLite file (Docker, or Node 22.13 or newer; building from source without Docker needs 22.19 or newer), behind a reverse proxy that provides HTTPS. HTTPS is required, because browsers allow the encryption only in a secure context (plain http works only on `localhost`). Run one instance only, and keep the database off network filesystems.
 
 The public address is set at build time, so you build your own image. To try it on your machine:
 
