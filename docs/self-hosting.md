@@ -4,7 +4,7 @@ Run your own copy of onetime on a Linux host or VM. It is one Node process with 
 
 Marks used on this page:
 
-- **(tested)**: the project ran this command or setup on Linux (Docker 26, Node 22 on the host, Node 24 in the image). See [What was tested](#what-was-tested).
+- **(tested)**: the project ran this command or setup on Linux (Docker 26, Node 22 on the host, Node 24 or 26 in the image). See [What was tested](#what-was-tested).
 - **(not tested)**: the project did not run it. It should work, but check it yourself.
 
 > **Warning: run one instance only.**
@@ -39,7 +39,7 @@ Marks used on this page:
 
 You need:
 
-- **Docker** (with Compose for the quick start), **or Node.js 22.13 or newer** for running without Docker. Node 24 is recommended. The Docker image uses Node 24.
+- **Docker** (with Compose for the quick start), **or Node.js 22.13 or newer** for running without Docker. Node 24 or newer is recommended. The Docker image uses Node 26.
   - On Node 22 the server prints `ExperimentalWarning: SQLite is an experimental feature` at start. It is harmless. Node 24 does not print it.
 - **HTTPS.** Browsers only allow the page's encryption (`crypto.subtle`) in a secure context. Over plain http the page works only on `localhost`. For any other address, put a reverse proxy with a certificate in front.
 - **A domain name** that points to your host, so the proxy can get a public certificate.
@@ -239,7 +239,7 @@ Plain Docker volume **(tested)**:
 
 ```sh
 docker stop onetime
-docker run --rm -v onetime-data:/data:ro -v "$PWD":/backup node:24-alpine \
+docker run --rm -v onetime-data:/data:ro -v "$PWD":/backup node:26-alpine \
   sh -c 'umask 077 && tar -czf /backup/onetime-data.tgz -C /data . && chown "$0:$1" /backup/onetime-data.tgz' "$(id -u)" "$(id -g)"
 docker start onetime
 ```
@@ -249,7 +249,7 @@ Compose. Compose prefixes the volume name with the project name (`<project>_onet
 ```sh
 docker compose stop
 VOLUME=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$(docker compose ps -aq onetime)")
-docker run --rm -v "$VOLUME":/data:ro -v "$PWD":/backup node:24-alpine \
+docker run --rm -v "$VOLUME":/data:ro -v "$PWD":/backup node:26-alpine \
   sh -c 'umask 077 && tar -czf /backup/onetime-data.tgz -C /data . && chown "$0:$1" /backup/onetime-data.tgz' "$(id -u)" "$(id -g)"
 docker compose start
 ```
@@ -402,9 +402,9 @@ The server writes the reason to stderr (`docker logs`, or `journalctl -u onetime
 
 ## What was tested
 
-The project ran these checks on 2026-11-19 on Linux with Docker 26.1.4, Node 22.22.1 on the host and Node 24 in the image:
+The project ran these checks on 2026-11-19 on Linux with Docker 26.1.4, Node 22.22.1 on the host and Node 24 in the image. The image has since moved to Node 26; on 2026-12-21 the build, health check, create and reveal round trip and the backup command for a plain volume were run again on it. The rest below is from the first run:
 
-- **Docker image:** builds with `ONETIME_ORIGIN` (refuses without it). Image size 172 MB. Runs with a read-only root, no capabilities and `no-new-privileges`: healthy, uid 1000, data folder 0700, database and WAL files 0600, no `-shm` file, one start-up line in the log.
+- **Docker image:** builds with `ONETIME_ORIGIN` (refuses without it). Image size 172 MB (181 MB with Node 26). Runs with a read-only root, no capabilities and `no-new-privileges`: healthy, uid 1000, data folder 0700, database and WAL files 0600, no `-shm` file, one start-up line in the log.
 - **API round trip** with curl against the container: create, check, reveal once, second reveal refused. Security headers and caching headers as on the public site.
 - **Stop and lock:** `docker stop` took about half a second, exit code 0. A second container on the same volume refused to start with exit code 3.
 - **Compose:** starts with `ONETIME_ORIGIN=http://localhost:8080`, health check 200, read-only root, capabilities dropped, `no-new-privileges`, restart policy set, `robots.txt` with `Disallow: /`. Refuses without `ONETIME_ORIGIN`.
