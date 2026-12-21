@@ -156,6 +156,27 @@ describe("transformHtml", () => {
 
 describe("real pages", () => {
   const pages = ["index.html", "privacy.html", "terms.html", "how-it-works.html", "command-line.html", "404.html"];
+  it("consulting.html: the info profile transforms it cleanly and its JSON-LD parses", () => {
+    const source = readFileSync(join(ROOT, "consulting.html"), "utf8");
+    const info = transformHtml(source, { ...OPTS, profile: "info" });
+    expect(info).not.toMatch(/site:(?:onetimepass|selfhost)|\{\{/);
+    expect(info).toContain(`<link rel="canonical" href="${INFO_ORIGIN}/consulting" />`);
+    expect(info).toContain(`href="mailto:${OWNER_MAIL}`);
+    const blocks = [...info.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+    expect(blocks.length).toBe(1);
+    const data = JSON.parse(blocks[0]![1]!);
+    expect(JSON.stringify(data)).toContain("Michal Maxian");
+  });
+  it("every page links to /consulting on the Pages sites and never in a self-host build", () => {
+    for (const page of pages) {
+      const source = readFileSync(join(ROOT, page), "utf8");
+      const mine = transformHtml(source, { ...OPTS, profile: "selfhost" });
+      expect(mine).not.toMatch(/consult/i);
+      const profile = page === "index.html" || page === "command-line.html" ? "onetimepass" : "info";
+      const out = transformHtml(source, { ...OPTS, profile });
+      expect(out).toMatch(profile === "onetimepass" ? new RegExp(`href="${INFO_ORIGIN}/consulting"`) : /href="\/consulting"/);
+    }
+  });
   for (const page of pages) {
     it(`${page}: both profiles transform cleanly`, () => {
       const source = readFileSync(join(ROOT, page), "utf8");
@@ -190,6 +211,12 @@ describe("headersForSelfhost", () => {
     expect(out).toContain("Cross-Origin-Resource-Policy: same-origin");
     expect(out).toContain("/assets/*\n  Cache-Control: public, max-age=31536000, immutable");
     expect(out).toContain("/how-it-works\n  Cache-Control: no-store\n");
+  });
+  it("drops the info-only /consulting rules in both modes; the info site keeps them", () => {
+    for (const indexable of [false, true]) expect(headersForSelfhost(source, { indexable })).not.toMatch(/consult/i);
+    const info = headersForInfo(source);
+    expect(info).toContain("/consulting\n  Cache-Control: no-store\n");
+    expect(info).toContain("/consulting.html\n  Cache-Control: no-store\n");
   });
   it("indexable: leaves a file without overrides unchanged", () => {
     expect(headersForSelfhost("/*\n  A: b\n", { indexable: true })).toBe("/*\n  A: b\n");
@@ -294,8 +321,12 @@ describe("inputsFor", () => {
   it("app: index, command-line, 404", () => {
     expect(inputsFor("onetimepass")).toEqual({ main: "index.html", commandLine: "command-line.html", notFound: "404.html" });
   });
-  it("info: how-it-works, privacy, terms, 404", () => {
-    expect(inputsFor("info")).toEqual({ howItWorks: "how-it-works.html", privacy: "privacy.html", terms: "terms.html", notFound: "404.html" });
+  it("info: how-it-works, privacy, terms, consulting, 404", () => {
+    expect(inputsFor("info")).toEqual({ howItWorks: "how-it-works.html", privacy: "privacy.html", terms: "terms.html", consulting: "consulting.html", notFound: "404.html" });
+  });
+  it("consulting.html is built only into the info site", () => {
+    expect(Object.values(inputsFor("onetimepass"))).not.toContain("consulting.html");
+    expect(Object.values(inputsFor("selfhost"))).not.toContain("consulting.html");
   });
   it("selfhost: all six pages", () => {
     expect(Object.values(inputsFor("selfhost")).sort()).toEqual(["404.html", "command-line.html", "how-it-works.html", "index.html", "privacy.html", "terms.html"]);
@@ -319,6 +350,8 @@ describe("rewriteLinks", () => {
     expect(rewriteLinks(a("/how-it-works?x=1#server"), "onetimepass")).toBe(a(`${INFO_ORIGIN}/how-it-works?x=1#server`));
     expect(rewriteLinks(a("/terms"), "onetimepass")).toBe(a(`${INFO_ORIGIN}/terms`));
     expect(rewriteLinks(a("/terms#moderation"), "onetimepass")).toBe(a(`${INFO_ORIGIN}/terms#moderation`));
+    expect(rewriteLinks(a("/consulting"), "onetimepass")).toBe(a(`${INFO_ORIGIN}/consulting`));
+    expect(rewriteLinks(a("/consulting#contact"), "onetimepass")).toBe(a(`${INFO_ORIGIN}/consulting#contact`));
   });
   it("app profile: app-home paths, assets, fragments and absolute links stay", () => {
     for (const href of ["/", "/command-line", "/cli/onetime.mjs", "/cli/", "#top", "/favicon.svg", "https://example.org/", "mailto:a@b.example", "/#x"]) {
@@ -333,7 +366,7 @@ describe("rewriteLinks", () => {
     expect(rewriteLinks(a("/#abc"), "info")).toBe(a(`${OWNER_ORIGIN}/#abc`));
   });
   it("info profile: info-home paths and fragments stay", () => {
-    for (const href of ["/how-it-works", "/privacy#cookies", "#faq", "/privacy", "/terms"]) expect(rewriteLinks(a(href), "info")).toBe(a(href));
+    for (const href of ["/how-it-works", "/privacy#cookies", "#faq", "/privacy", "/terms", "/consulting"]) expect(rewriteLinks(a(href), "info")).toBe(a(href));
   });
   it("handles single quotes, other attributes after href and several links", () => {
     expect(rewriteLinks("<a href='/privacy' download>p</a> <a href=\"/\">h</a>", "onetimepass")).toBe(`<a href='${INFO_ORIGIN}/privacy' download>p</a> <a href="/">h</a>`);
@@ -434,7 +467,7 @@ describe("headersForInfo", () => {
 });
 
 describe("redirects, robots, sitemap for the sites", () => {
-  it("app _redirects: exactly the nine info URLs, 301, never / or /index.html", () => {
+  it("app _redirects: exactly the twelve info URLs, 301, never / or /index.html", () => {
     expect(redirectsForApp()).toBe(
       [
         `/how-it-works https://onetimepass-info.pages.dev/how-it-works 301`,
@@ -446,6 +479,9 @@ describe("redirects, robots, sitemap for the sites", () => {
         `/terms https://onetimepass-info.pages.dev/terms 301`,
         `/terms.html https://onetimepass-info.pages.dev/terms 301`,
         `/terms/ https://onetimepass-info.pages.dev/terms 301`,
+        `/consulting https://onetimepass-info.pages.dev/consulting 301`,
+        `/consulting.html https://onetimepass-info.pages.dev/consulting 301`,
+        `/consulting/ https://onetimepass-info.pages.dev/consulting 301`,
         "",
       ].join("\n"),
     );
@@ -490,6 +526,19 @@ describe("redirects, robots, sitemap for the sites", () => {
     const out = sitemapForSelfhost(sitemap, "https://my.host");
     expect(out).not.toContain("pages.dev");
     expect(out.match(/https:\/\/my\.host\//g)).toHaveLength(4);
+  });
+  it("sitemapForSelfhost drops the info-only consulting page (self-host builds do not have it)", () => {
+    const withConsulting = sitemap.replace("</urlset>", `  <url>\n    <loc>${INFO_ORIGIN}/consulting</loc>\n    <lastmod>2026-12-21</lastmod>\n  </url>\n</urlset>`);
+    const out = sitemapForSelfhost(withConsulting, "https://my.host");
+    expect(out).not.toMatch(/consult/i);
+    expect(out.match(/<url>/g)).toHaveLength(4);
+    expect(out.endsWith("</urlset>\n")).toBe(true);
+  });
+  it("the real sitemap lists /consulting on the info site only", () => {
+    const real = readFileSync(join(ROOT, "public", "sitemap.xml"), "utf8");
+    expect(sitemapForSite(real, INFO_ORIGIN)).toContain(`<loc>${INFO_ORIGIN}/consulting</loc>`);
+    expect(sitemapForSite(real, OWNER_ORIGIN)).not.toMatch(/consult/i);
+    expect(sitemapForSelfhost(real, "https://my.host")).not.toMatch(/consult/i);
   });
   it("security.txt is generated per origin", () => {
     const out = securityTxtForPages({ privacyHtml: '<a href="mailto:o@example.org">o</a>', now: new Date("2026-11-20T00:00:00Z"), origin: INFO_ORIGIN });

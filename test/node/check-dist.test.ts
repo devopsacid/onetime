@@ -19,7 +19,7 @@ function fixture(root: string, profile: Profile): string {
   const dir = join(root, "d");
   profiles.set(dir, profile);
   mkdirSync(join(dir, "assets"), { recursive: true });
-  const names = { selfhost: ["index", "404", "how-it-works", "command-line", "privacy", "terms"], app: ["index", "404", "command-line"], info: ["404", "how-it-works", "privacy", "terms"] }[profile];
+  const names = { selfhost: ["index", "404", "how-it-works", "command-line", "privacy", "terms"], app: ["index", "404", "command-line"], info: ["404", "how-it-works", "privacy", "terms", "consulting"] }[profile];
   for (const name of names) writeFileSync(join(dir, `${name}.html`), page(ownOrigin(profile)));
   writeFileSync(join(dir, "theme-init.js"), "document.documentElement.dataset.theme='light'\n");
   // The app build carries the page-load beacon once, in the entry chunk (usage counters); the other profiles never do.
@@ -466,7 +466,7 @@ describe("check-dist rules per profile", () => {
 
   describe("3: which files exist", () => {
     it("app: how-it-works.html, privacy.html or terms.html present fails; a missing page or cli/ fails", () => {
-      for (const name of ["how-it-works.html", "privacy.html", "terms.html"]) {
+      for (const name of ["how-it-works.html", "privacy.html", "terms.html", "consulting.html"]) {
         const dir = fixture(tmp.path, "app");
         put(dir, name, page(APP));
         failsWith(dir, new RegExp(name.replace(".", "\\.")));
@@ -486,7 +486,7 @@ describe("check-dist rules per profile", () => {
         failsWith(dir, new RegExp(name.split("/")[0]!.replace(".", "\\.")));
         rmSync(dir, { recursive: true });
       }
-      for (const name of ["how-it-works.html", "privacy.html", "terms.html", "404.html"]) {
+      for (const name of ["how-it-works.html", "privacy.html", "terms.html", "consulting.html", "404.html"]) {
         const dir = fixture(tmp.path, "info");
         rmSync(join(dir, name));
         failsWith(dir, new RegExp(name.replace(".", "\\.")));
@@ -513,6 +513,23 @@ describe("check-dist rules per profile", () => {
       dir = fixture(tmp.path, "selfhost");
       rmSync(join(dir, "terms.html"));
       failsWith(dir, /terms\.html/);
+    });
+    it("selfhost: a consulting.html page or any consulting text (a link, a sitemap entry, a header rule) fails", () => {
+      let dir = fixture(tmp.path, "selfhost");
+      put(dir, "consulting.html", page(ORIGIN));
+      failsWith(dir, /consulting\.html/);
+      rmSync(dir, { recursive: true });
+      const headers = headersForSelfhost(readFileSync(PUBLIC_HEADERS, "utf8"));
+      for (const [name, text] of [
+        ["404.html", page(ORIGIN, "<p>Consulting is offered.</p>")],
+        ["sitemap.xml", `<urlset><url><loc>${ORIGIN}/consulting</loc></url></urlset>\n`],
+        ["_headers", `${headers}\n/consulting\n  Cache-Control: no-store\n`],
+      ] as const) {
+        dir = fixture(tmp.path, "selfhost");
+        put(dir, name, text);
+        failsWith(dir, /consult.*self-host|self-host.*consult/i);
+        rmSync(dir, { recursive: true });
+      }
     });
   });
 
