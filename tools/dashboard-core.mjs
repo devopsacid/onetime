@@ -1,9 +1,8 @@
 // Pure parts of the dashboard data collector (docs/dashboard.md): argument checks, the fixed GraphQL and GA queries,
 // reply parsers, derived metrics and the one snapshot. No dependencies. Tokens and the key file come from the
 // environment only and never appear in a message. The entry point is tools/dashboard-data.mjs. Not shipped in any dist.
-import { createSign } from "node:crypto";
+import { createSign, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
-import { randomBytes } from "node:crypto";
 import { fetchStats, MAX_DAYS, readCapped, StatsError } from "./stats-core.mjs";
 
 export const DEFAULT_DAYS = 14;
@@ -307,6 +306,7 @@ export async function introspect({ env, fetch: doFetch = fetch }) {
         } catch (error) {
           if (!(error instanceof DashboardError)) throw error; // one unreadable sub-type must not hide the others
           (entry.errors ??= []).push(f.name); // names only, never the reply
+          // Any sub-type error other than "notfound" (rate limit, HTTP, permission refusal) marks the whole run incomplete.
           if (error.kind !== "notfound") result.incomplete = true;
         }
       }
@@ -329,11 +329,14 @@ export function writeSnapshot(out, text, suffix = () => randomBytes(8).toString(
     const data = Buffer.from(text);
     let written = 0;
     while (written < data.length) written += writeSync(fd, data, written);
-    closeSync(fd);
-    fd = undefined;
+    const f = fd;
+    fd = undefined; // cleared first: a failing close must not be repeated, and the unlink below must still run
+    closeSync(f);
     renameSync(fresh, out);
   } catch {
-    if (fd !== undefined) closeSync(fd);
+    try {
+      if (fd !== undefined) closeSync(fd);
+    } catch {}
     try {
       unlinkSync(fresh);
     } catch {}

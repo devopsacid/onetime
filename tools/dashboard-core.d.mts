@@ -22,7 +22,7 @@ export function fetchFunctions(opts: Opts): Promise<Section>;
 export function fetchD1(opts: Opts): Promise<Section>;
 export function fetchAnalyticsEngine(opts: Opts): Promise<Section>;
 export function fetchCloudflare(opts: Opts): Promise<{ functions: Section; d1: Section; analyticsEngine: Section }>;
-export function introspect(opts: { env: Env; fetch?: typeof fetch }): Promise<Record<string, Section>>;
+export function introspect(opts: { env: Env; fetch?: typeof fetch }): Promise<Record<string, Section> & { incomplete?: boolean }>;
 export function writeSnapshot(out: string, text: string, suffix?: () => string): void;
 export function readKeyFile(path: string): { email: string; privateKey: string };
 export function makeJwt(key: { email: string; privateKey: string }, now: Date): string;
