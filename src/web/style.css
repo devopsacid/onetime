@@ -98,13 +98,17 @@ main,
 
 .site-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: 0.25rem 1rem;
   padding-block: 1rem 0.5rem;
 }
 
+/* Wraps under the brand on narrow screens (brand + two links + toggle need about 420 px), never sideways scroll. */
 .site-nav {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.25rem;
   margin-left: auto;
