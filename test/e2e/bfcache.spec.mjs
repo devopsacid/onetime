@@ -120,6 +120,7 @@ for (const { name, browser } of browsers) {
           await visible(page, "view-open");
           await page.locator("#open-pass").fill(TYPED);
           assert.equal(await page.locator("#open-pass").evaluate((e) => e === document.activeElement), true);
+          assert.equal(await page.locator("#open-pass").inputValue(), TYPED);
           await leaveAndBack(page, label("focused passphrase"));
           await visible(page, "view-open");
           assert.equal(await page.locator("#open-pass").inputValue(), "");
