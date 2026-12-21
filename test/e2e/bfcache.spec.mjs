@@ -97,8 +97,32 @@ for (const { name, browser } of browsers) {
           await page.goto(protectedLink.link.replace(ORIGIN, origin));
           await visible(page, "view-open");
           await page.locator("#open-pass").fill(TYPED);
+          // Chromium 161 evicts a cached page that was left with a focused field (IgnoreEventAndEvict, a plain page too),
+          // so blur first to get a real restore. The focused case is the next test.
+          await page.locator("#open-pass").blur();
           const restored = await leaveAndBack(page, label("typed passphrase"));
           if (mustRestore) assert.equal(restored, true);
+          assert.ok(!(await readable(page)).includes(TYPED), "typed passphrase still readable after Back");
+          await s.verify();
+        } finally {
+          await s.close();
+        }
+      });
+
+      // Leaves with the field still focused, as a person would. No restore assertion: Chromium 161 sometimes evicts such a page
+      // (IgnoreEventAndEvict) and reloads it instead. The field must be empty either way.
+      it("a typed passphrase in a focused field is empty after Back", async () => {
+        const protectedLink = await textLink({ text: "x", passphrase: TYPED });
+        const s = await session(browser, { secrets: [protectedLink.key], origin });
+        try {
+          const page = await prepare(s);
+          await page.goto(protectedLink.link.replace(ORIGIN, origin));
+          await visible(page, "view-open");
+          await page.locator("#open-pass").fill(TYPED);
+          assert.equal(await page.locator("#open-pass").evaluate((e) => e === document.activeElement), true);
+          await leaveAndBack(page, label("focused passphrase"));
+          await visible(page, "view-open");
+          assert.equal(await page.locator("#open-pass").inputValue(), "");
           assert.ok(!(await readable(page)).includes(TYPED), "typed passphrase still readable after Back");
           await s.verify();
         } finally {
