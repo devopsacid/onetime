@@ -10,6 +10,11 @@ updates:
       dev-dependencies:
         dependency-type: development
     open-pull-requests-limit: 10
+    ignore:
+      # @types/node follows the oldest supported Node line (engines >=22.13, currently 24): newer types would let the
+      # code use APIs that line does not have. Majors are moved by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -26,3 +31,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 3
+    ignore:
+      # Dependabot cannot express "LTS (even) majors only", so node major bumps are ignored and LTS majors are moved
+      # by hand. Digest updates within the current major still come.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
