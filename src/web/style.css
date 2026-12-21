@@ -100,18 +100,38 @@ main,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 1rem;
+  gap: 0 0.25rem;
   padding-block: 1rem 0.5rem;
 }
 
-/* Wraps under the brand on narrow screens (brand + two links + toggle need about 420 px), never sideways scroll. */
 .site-nav {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
   gap: 0.25rem;
   margin-left: auto;
+}
+
+/* Brand, two links and the toggle need about 420 px in one row. Below that the toggle stays on the brand row
+   (top-right) and only the links move to a second row, never sideways scroll. */
+@media (max-width: 27rem) {
+  .site-header {
+    padding-block: 0.75rem 0.25rem;
+  }
+
+  .brand {
+    margin-right: auto;
+  }
+
+  .theme-toggle {
+    order: 1;
+  }
+
+  .site-nav {
+    order: 2;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
 }
 
 .site-nav a {
@@ -329,6 +349,13 @@ textarea {
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* A page's call-to-action link may wrap on the narrowest phones rather than widen the page. */
+.explainer-cta .button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
 }
 
 .button:hover {
@@ -1086,6 +1113,7 @@ html {
 
 .commands {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.9rem;
   margin: 0 0 0.75rem;
 }
@@ -1137,6 +1165,11 @@ html {
 /* Short inline commands and flags stay on one line (e.g. --print-only). */
 .explainer :is(p, dd, li) > code {
   white-space: nowrap;
+}
+
+/* Example URLs are long: they may break anywhere rather than widen the page on narrow phones. */
+.explainer :is(p, dd, li) > code.code-url {
+  white-space: normal;
 }
 
 /* ---------- Consent banner (info pages) ---------- */
