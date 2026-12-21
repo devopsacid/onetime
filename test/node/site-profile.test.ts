@@ -177,6 +177,28 @@ describe("real pages", () => {
       expect(out).toMatch(profile === "onetimepass" ? new RegExp(`href="${INFO_ORIGIN}/consulting"`) : /href="\/consulting"/);
     }
   });
+  const navOf = (html: string): string => /<nav class="site-nav"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? "";
+  it("the header nav links Consulting next to How it works on the Pages sites, never in a self-host build", () => {
+    for (const page of pages) {
+      const source = readFileSync(join(ROOT, page), "utf8");
+      const profile = page === "index.html" || page === "command-line.html" ? "onetimepass" : "info";
+      const nav = navOf(transformHtml(source, { ...OPTS, profile }));
+      const href = profile === "onetimepass" ? `${INFO_ORIGIN}/consulting` : "/consulting";
+      expect(nav, page).toMatch(new RegExp(`How it works</a>\\s*<a href="${href}">Consulting</a>`));
+      const mine = navOf(transformHtml(source, { ...OPTS, profile: "selfhost" }));
+      expect(mine, page).toContain("How it works</a>");
+      expect(mine, page).not.toMatch(/consult/i);
+    }
+  });
+  it("consulting.html: the header marks Consulting as the current page and links the public repo and self-hosting guide", () => {
+    const info = transformHtml(readFileSync(join(ROOT, "consulting.html"), "utf8"), { ...OPTS, profile: "info" });
+    const nav = navOf(info);
+    expect(nav).toContain(`<a href="/consulting" aria-current="page">Consulting</a>`);
+    expect(nav).not.toMatch(/href="\/how-it-works" aria-current/);
+    expect(info).toMatch(/<a href="https:\/\/github\.com\/devopsacid\/onetime" rel="noopener">/);
+    expect(info).toMatch(/<a href="https:\/\/github\.com\/devopsacid\/onetime\/blob\/main\/docs\/self-hosting\.md" rel="noopener">/);
+    expect(info).toMatch(/remote(?:ly)? or on[- ]site/i);
+  });
   for (const page of pages) {
     it(`${page}: both profiles transform cleanly`, () => {
       const source = readFileSync(join(ROOT, page), "utf8");
