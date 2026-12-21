@@ -236,6 +236,53 @@ describe("introspect", () => {
     expect(out.workersAnalyticsEngineAdaptiveGroups).toEqual({ fields: ["count", "confidence", "dimensions"], dimensions: ["date"] });
     expect(out.pagesFunctionsInvocationsAdaptiveGroups.quantiles).toEqual(["cpuTimeP50"]);
   });
+  it("unwraps Cloudflare's real wrapper types (name is an empty string) and the null-name variant", async () => {
+    const real = { kind: "NON_NULL", name: "", ofType: { kind: "LIST", name: "", ofType: { kind: "NON_NULL", name: "", ofType: { kind: "OBJECT", name: "account", ofType: null } } } };
+    const nulled = { kind: "NON_NULL", name: null, ofType: { kind: "LIST", name: null, ofType: { kind: "OBJECT", name: "account", ofType: null } } };
+    for (const accounts of [real, nulled]) {
+      const { fn } = fake((call) => {
+        const body = JSON.parse(call.body).query as string;
+        const reply = (fields: unknown) => json(JSON.stringify({ data: { __type: { fields } } }));
+        if (body.includes("__schema")) return json(JSON.stringify({ data: { __schema: { queryType: { fields: [{ name: "viewer", type: { kind: "OBJECT", name: "viewer", ofType: null } }] } } } }));
+        if (body.includes('__type(name: "viewer")')) return reply([{ name: "accounts", type: accounts }]);
+        if (body.includes('__type(name: "account")')) return reply([{ name: "d1AnalyticsAdaptiveGroups", type: { kind: "LIST", name: "", ofType: { kind: "OBJECT", name: "grp", ofType: null } } }]);
+        return reply([{ name: "count", type: { kind: "SCALAR", name: "Int", ofType: null } }]);
+      });
+      const out = await introspect({ env: cfEnv, fetch: fn });
+      expect(out.d1AnalyticsAdaptiveGroups.fields).toEqual(["count"]);
+    }
+  });
+  describe("sub-type failures", () => {
+    const t = (name: string, kind = "OBJECT") => ({ name, kind, ofType: null });
+    const build = (failWith: () => Response) =>
+      fake((call) => {
+        const body = JSON.parse(call.body).query as string;
+        const reply = (fields: unknown) => json(JSON.stringify({ data: { __type: { fields } } }));
+        if (body.includes("__schema")) return json(JSON.stringify({ data: { __schema: { queryType: { fields: [{ name: "viewer", type: t("V") }] } } } }));
+        if (body.includes('__type(name: "V")')) return reply([{ name: "accounts", type: t("A") }]);
+        if (body.includes('__type(name: "A")')) return reply([{ name: "d1AnalyticsAdaptiveGroups", type: t("G") }]);
+        if (body.includes('__type(name: "G")')) return reply([{ name: "sum", type: t("S") }, { name: "max", type: t("M") }, { name: "dimensions", type: t("D") }]);
+        if (body.includes('__type(name: "S")')) return failWith();
+        if (body.includes('__type(name: "M")')) return reply([{ name: "x", type: t("Int", "SCALAR") }]);
+        return reply([{ name: "date", type: t("Date", "SCALAR") }]);
+      });
+    it("records the failed sub-field by name, keeps going and marks a rate limit as incomplete", async () => {
+      const { fn } = build(() => new Response("secret server text", { status: 429 }));
+      const out = await introspect({ env: cfEnv, fetch: fn });
+      const e = out.d1AnalyticsAdaptiveGroups;
+      expect(e.errors).toEqual(["sum"]);
+      expect(e.max).toEqual(["x"]);
+      expect(e.dimensions).toEqual(["date"]);
+      expect(out.incomplete).toBe(true);
+      expect(JSON.stringify(out)).not.toContain("secret server text");
+    });
+    it("records a type that is not found without marking the run incomplete", async () => {
+      const { fn } = build(() => json(JSON.stringify({ data: { __type: null } })));
+      const out = await introspect({ env: cfEnv, fetch: fn });
+      expect(out.d1AnalyticsAdaptiveGroups.errors).toEqual(["sum"]);
+      expect(out.incomplete).toBeUndefined();
+    });
+  });
   it("says so when the token cannot introspect", async () => {
     const { fn } = fake(() => json(F.gqlError("introspection is disabled")));
     await expect(introspect({ env: cfEnv, fetch: fn })).rejects.toBeInstanceOf(DashboardError);
@@ -456,6 +503,18 @@ describe("tools/dashboard-data.mjs", () => {
     const s = JSON.parse(r.out);
     expect(s.meta.sources.usage).toBe(false);
     expect(s.usage.available).toBe(false);
+  });
+  it("never removes a file it did not create (temp name collision)", async () => {
+    const { writeSnapshot } = await import("../../tools/dashboard-core.mjs");
+    const out = join(dir, "coll.json");
+    const other = `${out}.fixed.tmp`;
+    writeFileSync(other, "not ours");
+    expect(() => writeSnapshot(out, "data", () => "fixed")).toThrow(DashboardError);
+    const { readFileSync, existsSync } = await import("node:fs");
+    expect(readFileSync(other, "utf8")).toBe("not ours");
+    expect(existsSync(out)).toBe(false);
+    writeSnapshot(out, "data");
+    expect(readFileSync(out, "utf8")).toBe("data");
   });
   it("makes an existing --out file 0600 too", async () => {
     const out = join(dir, "old.json");
