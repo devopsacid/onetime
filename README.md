@@ -98,6 +98,7 @@ Security notes:
 | `privacy.html` | Privacy page (built into `dist-info/`, the info site): controller, what is stored, the app's daily totals, Google Analytics on the info site only after consent, cookies |
 | `command-line.html` | Install and usage of the command-line client (app site; Vite entry, script `src/web/page.ts`, no analytics) |
 | `how-it-works.html` | The detailed explanation of how secrets are stored (built into `dist-info/`, the info site; Vite entry, script `src/web/info.ts`; `src/web/page.ts` serves 404.html and command-line.html) |
+| `consulting.html` | The owner's consultations offer (info site only, script `src/web/info.ts`; never built into self-host sites; the app answers `/consulting` with a 301 to the info site) |
 | `public/theme-init.js` | Tiny synchronous script in `<head>` that applies a stored light/dark choice before first paint (no inline script, so the CSP holds) |
 | `functions/api/[[path]].ts` | Cloudflare Pages Function for `/api/*`; delegates to the router |
 | `src/worker/index.ts` | The API router, storing blobs in D1 |

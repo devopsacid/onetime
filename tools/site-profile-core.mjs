@@ -109,12 +109,15 @@ export function parseOrigin(raw) {
 }
 
 const APP_PATH = /^\/(?:command-line)?$|^\/cli(?:\/|$)/;
-const INFO_PATH = /^\/(?:how-it-works|privacy|terms)$/;
+const INFO_PATH = /^\/(?:how-it-works|privacy|terms|consulting)$/;
+/** Pages that exist only on the owner's info site: never in a self-host build (no page, header rule or sitemap entry). */
+export const INFO_ONLY_PAGES = ["consulting"];
+const INFO_ONLY_RULES = new Set(INFO_ONLY_PAGES.flatMap((page) => [`/${page}`, `/${page}.html`]));
 const ANCHOR_HREF = /(<a\b[^>]*?\bhref\s*=\s*)(["'])(\/(?!\/)[^"']*)\2/gi;
 
 /**
  * Makes the links between the two Pages sites absolute. Only `<a href>` values that start with one `/` are looked at.
- * Table: `/`, `/command-line`, `/cli/...` live on the app; `/how-it-works`, `/privacy` and `/terms` on the info site. A link
+ * Table: `/`, `/command-line`, `/cli/...` live on the app; `/how-it-works`, `/privacy`, `/terms` and `/consulting` on the info site. A link
  * to the other site's page gets that site's origin; fragment and query are kept. `profile`: "onetimepass" or "info".
  */
 export function rewriteLinks(html, profile) {
@@ -174,11 +177,13 @@ export function headersForSelfhost(text, { indexable = false } = {}) {
     out.push(line);
     if (!indexable && isRule && inStar) out.push("  X-Robots-Tag: noindex");
   }
-  // A rule left without any header (the /cli/* one) goes with the comment lines above it.
+  // A rule left without any header (the /cli/* one) goes with the comment lines above it, and so do the rules of the
+  // info-only pages (self-host builds do not have them).
   const blocks = out.join("\n").split("\n\n");
   let result = blocks
     .filter((block) => {
       const rest = block.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+      if (rest.some((line) => !/^\s/.test(line) && INFO_ONLY_RULES.has(line.trim()))) return false;
       return !(rest.length === 1 && !/^\s/.test(rest[0]) && !indexable && /^\/cli\/\*$/.test(rest[0].trim()));
     })
     .join("\n\n");
@@ -193,8 +198,13 @@ export function robotsForSelfhost(text, { origin, indexable }) {
   return text.replaceAll(OWNER_ORIGIN, origin);
 }
 
+/** Sitemap of an indexable self-host build: both origins become the operator's; the info-only pages are dropped. */
 export function sitemapForSelfhost(text, origin) {
-  return text.replaceAll(OWNER_ORIGIN, origin).replaceAll(INFO_ORIGIN, origin);
+  const kept = text.replace(/[ \t]*<url>[\s\S]*?<\/url>[ \t]*\r?\n/g, (entry) => {
+    const loc = /<loc>([^<]*)<\/loc>/.exec(entry);
+    return loc !== null && INFO_ONLY_PAGES.some((page) => loc[1] === `${INFO_ORIGIN}/${page}`) ? "" : entry;
+  });
+  return kept.replaceAll(OWNER_ORIGIN, origin).replaceAll(INFO_ORIGIN, origin);
 }
 
 /** Keeps the `<url>` entries whose `<loc>` starts with `origin + "/"`. */
@@ -208,7 +218,7 @@ export function sitemapForSite(text, origin) {
 /** `_redirects` of the app: the old info URLs go to the info site. Never `/` or `/index.html` (a secret's fragment must not follow a redirect). */
 export function redirectsForApp() {
   const rules = [];
-  for (const page of ["how-it-works", "privacy", "terms"]) {
+  for (const page of ["how-it-works", "privacy", "terms", ...INFO_ONLY_PAGES]) {
     for (const source of [`/${page}`, `/${page}.html`, `/${page}/`]) rules.push(`${source} ${INFO_ORIGIN}/${page} 301`);
   }
   return `${rules.join("\n")}\n`;

@@ -9,7 +9,8 @@
 //             pages absent; _redirects exact (never a rule for / or /index.html); no resource URL to the info origin.
 //   info:     INFO_CSP in /*; 404 and every chunk it loads free of Google strings; how-it-works, privacy, terms, 404 present,
 //             no index, command-line, cli/, _routes.json or manifest; _redirects exact; no resource URL to the app origin.
-//   selfhost: strict CSP, no GA, owner data or onetimepass(-info) hosts (cli/ may name the project URL); all six pages.
+//   selfhost: strict CSP, no GA, owner data or onetimepass(-info) hosts (cli/ may name the project URL); all six pages;
+//             no info-only page (consulting.html) and no consulting text in any file.
 //   short links: with short-link code in the page the 2,048-word list must be one separate chunk under assets/ reached only by
 //             dynamic import (no URL inside); the info build has neither; cli/onetime.mjs holds the list inline and imports no local file.
 // All: every root-relative <a href> points into the build; no `site:` markers or {{placeholders}} left.
@@ -17,7 +18,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { INFO_CSP, INFO_ORIGIN, OWNER_ORIGIN, redirectsForApp, redirectsForInfo } from "./site-profile-core.mjs";
+import { INFO_CSP, INFO_ONLY_PAGES, INFO_ORIGIN, OWNER_ORIGIN, redirectsForApp, redirectsForInfo } from "./site-profile-core.mjs";
 
 const RESOURCE_ATTRS = new Set(["src", "href", "action", "poster", "srcset", "formaction", "data", "xlink:href"]);
 
@@ -330,8 +331,9 @@ for (const name of profile === "info" ? ["404.html"] : ["index.html", "404.html"
 
 // Which files exist (rule 3).
 {
-  const must = { app: ["index.html", "command-line.html", "404.html", "cli"], info: ["how-it-works.html", "privacy.html", "terms.html", "404.html"], selfhost: ["index.html", "how-it-works.html", "command-line.html", "privacy.html", "terms.html", "404.html"] }[profile];
-  const mustNot = { app: ["how-it-works.html", "privacy.html", "terms.html"], info: ["index.html", "command-line.html", "cli", "_routes.json", "manifest.webmanifest", "_worker.js"], selfhost: ["_redirects"] }[profile];
+  const must = { app: ["index.html", "command-line.html", "404.html", "cli"], info: ["how-it-works.html", "privacy.html", "terms.html", "404.html", ...INFO_ONLY_PAGES.map((p) => `${p}.html`)], selfhost: ["index.html", "how-it-works.html", "command-line.html", "privacy.html", "terms.html", "404.html"] }[profile];
+  const infoOnly = INFO_ONLY_PAGES.map((p) => `${p}.html`);
+  const mustNot = { app: ["how-it-works.html", "privacy.html", "terms.html", ...infoOnly], info: ["index.html", "command-line.html", "cli", "_routes.json", "manifest.webmanifest", "_worker.js"], selfhost: ["_redirects", ...infoOnly] }[profile];
   for (const name of must) if (!exists(name)) problems.push(`${profile} build: ${name} is missing`);
   for (const name of mustNot) if (exists(name)) problems.push(`${profile} build: ${name} must not be present`);
 }
@@ -502,6 +504,8 @@ if (selfhost) {
     const mail = OWNER_MAIL.exec(text);
     if (mail) problems.push(`${rel}:${lineOf(text, mail.index)}: the owner's address in a self-host build`);
     if (text.includes("onetimepass-info")) problems.push(`${rel}: onetimepass-info in a self-host build`);
+    const consult = /consult/i.exec(text);
+    if (consult) problems.push(`${rel}:${lineOf(text, consult.index)}: consulting (the owner's offer, info site only) in a self-host build`);
     if (!inCli && text.includes("onetimepass.pages.dev")) problems.push(`${rel}: onetimepass.pages.dev outside cli/ in a self-host build`);
   }
 }

@@ -42,6 +42,14 @@
 /terms.html
   Cache-Control: no-store
 
+# Info site only: self-host builds have no consulting page (headersForSelfhost drops this block), and the app answers it
+# with a 301 to the info site.
+/consulting
+  Cache-Control: no-store
+
+/consulting.html
+  Cache-Control: no-store
+
 /404
   Cache-Control: no-store
 

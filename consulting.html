@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0c0b" media="(prefers-color-scheme: dark)" />
+    <script src="/theme-init.js"></script>
+    <title>Consultations: secret sharing, development workflows and self-hosting | onetime</title>
+    <meta name="description" content="Michal Maxian, who built and runs onetime, offers consultations on the security of sharing secrets, using one-time links in software development, and running onetime on premises or in the cloud." />
+    <link rel="canonical" href="https://onetimepass-info.pages.dev/consulting" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="onetime" />
+    <meta property="og:title" content="Consultations: secret sharing, development workflows and self-hosting | onetime" />
+    <meta property="og:description" content="Michal Maxian, who built and runs onetime, offers consultations on the security of sharing secrets, using one-time links in software development, and running onetime on premises or in the cloud." />
+    <meta property="og:url" content="https://onetimepass-info.pages.dev/consulting" />
+    <meta property="og:image" content="https://onetimepass-info.pages.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="onetime: share a secret with a link that works once" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Consultations: secret sharing, development workflows and self-hosting | onetime" />
+    <meta name="twitter:description" content="Michal Maxian, who built and runs onetime, offers consultations on the security of sharing secrets, using one-time links in software development, and running onetime on premises or in the cloud." />
+    <meta name="twitter:image" content="https://onetimepass-info.pages.dev/og-image.png" />
+    <meta name="twitter:image:alt" content="onetime: share a secret with a link that works once" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Service",
+            "@id": "https://onetimepass-info.pages.dev/consulting#service",
+            "name": "Consultations on onetime",
+            "serviceType": "Consulting",
+            "description": "Consultations on the security of sharing secrets with one-time links, on using them in the software development lifecycle, and on running onetime on premises or in the cloud.",
+            "url": "https://onetimepass-info.pages.dev/consulting",
+            "provider": {
+              "@type": "Person",
+              "name": "Michal Maxian",
+              "email": "mailto:michal@maxian.sk"
+            },
+            "availableChannel": {
+              "@type": "ServiceChannel",
+              "serviceUrl": "https://onetimepass-info.pages.dev/consulting",
+              "availableLanguage": [
+                { "@type": "Language", "name": "Slovak", "alternateName": "sk" },
+                { "@type": "Language", "name": "English", "alternateName": "en" }
+              ]
+            }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "onetime",
+                "item": "https://onetimepass.pages.dev/"
+              },
+              {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "Consultations",
+                "item": "https://onetimepass-info.pages.dev/consulting"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+    <link rel="stylesheet" href="/src/web/style.css" />
+    <script type="module" src="/src/web/info.ts"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">
+        <img src="/favicon.svg" alt="" width="28" height="28" />
+        <span>onetime</span>
+      </a>
+      <nav class="site-nav" aria-label="Site">
+        <a href="/how-it-works">How it works</a>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch theme">
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2" />
+            <path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </nav>
+    </header>
+
+    <main class="explainer">
+      <h1>Help with sharing secrets safely</h1>
+      <p class="lead">
+        I am Michal Maxian. I built onetime and I run this site. If your team wants to stop pasting passwords into chat,
+        or wants to run onetime on its own servers, I can help with the security questions, the way you work and the
+        setup.
+      </p>
+      <p><a class="button" href="mailto:michal@maxian.sk?subject=onetime%20consultation">Ask about a consultation</a></p>
+
+      <nav class="toc" aria-labelledby="toc-title">
+        <h2 id="toc-title" class="toc-title">On this page</h2>
+        <ol>
+          <li><a href="#security">Security of sharing secrets</a></li>
+          <li><a href="#development">In your development process</a></li>
+          <li><a href="#implementation">On your servers or in the cloud</a></li>
+          <li><a href="#boundaries">What a consultation does not change</a></li>
+          <li><a href="#contact">How to get in touch</a></li>
+        </ol>
+      </nav>
+
+      <section id="security" aria-labelledby="security-title">
+        <h2 id="security-title">Security of sharing secrets</h2>
+        <p>
+          A one-time link solves some problems and not others. We go through your situation so that you know which is
+          which.
+        </p>
+        <ul class="ticks">
+          <li>A threat model for how your team hands over passwords, tokens and keys</li>
+          <li>What one-time links protect against, and what they do not: an intercepted link, an infected device, trust in the code a site serves</li>
+          <li>When to add a passphrase, and how to send it by another way than the link</li>
+          <li>Short links or long links: what the shorter code costs in security, and when it is still acceptable</li>
+          <li>Sending small files, and what to tell recipients before they open one</li>
+        </ul>
+      </section>
+
+      <section id="development" aria-labelledby="development-title">
+        <h2 id="development-title">In your development process</h2>
+        <p>
+          Credentials move between people all through the software development lifecycle. One-time links can take the
+          place of the copies that stay behind in chat, email and tickets.
+        </p>
+        <ul class="ticks">
+          <li>Handing credentials to colleagues, contractors and customers</li>
+          <li>Replacing secrets pasted into chat, email, tickets and wikis</li>
+          <li>The <a href="/command-line">command-line tool</a> in scripts and CI/CD pipelines</li>
+          <li>Onboarding and offboarding: first-day access, and what to change when someone leaves</li>
+          <li>
+            How it fits next to a secrets manager or a vault: the vault stays where secrets live, and a one-time link
+            only carries a secret from one person to another
+          </li>
+        </ul>
+      </section>
+
+      <section id="implementation" aria-labelledby="implementation-title">
+        <h2 id="implementation-title">On your servers or in the cloud</h2>
+        <p>
+          onetime is open source, and the same code runs this site and self-hosted copies. I can help you choose where
+          to run it, set it up and keep it running.
+        </p>
+        <ul class="ticks">
+          <li>
+            On premises: the Node.js server with SQLite, the Dockerfile and Compose file, the systemd unit, and Caddy or nginx in front
+            of it
+          </li>
+          <li>Kubernetes and automation with the Helm chart, the Ansible role and the Terraform files in the repository</li>
+          <li>In the cloud: Cloudflare Pages with D1, as this site runs, or your own virtual machines or Kubernetes cluster</li>
+          <li>
+            Hardening: security headers and the content security policy, proxy settings, no request logs, and size and
+            time limits for files
+          </li>
+          <li>Operations: storage caps, expiry and clean-up, updates, and what the self-hosted server does not do yet (it runs as a single instance)</li>
+        </ul>
+      </section>
+
+      <section id="boundaries" aria-labelledby="boundaries-title">
+        <h2 id="boundaries-title">What a consultation does not change</h2>
+        <ul class="crosses">
+          <li>
+            The site stays free, with no account. You do not need a consultation to use it or to host it yourself; the
+            explanation of <a href="/how-it-works">how it works</a> and the self-hosting guide are public.
+          </li>
+          <li>
+            Nobody gets access to stored secrets. They are encrypted in the sender’s browser, and I cannot read them
+            either. I will never ask you for a secret link, a key or a passphrase.
+          </li>
+          <li>
+            It is advice, not an audit or a certification. The code is MIT-licensed and has not been independently
+            audited.
+          </li>
+        </ul>
+      </section>
+
+      <section id="contact" aria-labelledby="contact-title">
+        <h2 id="contact-title">How to get in touch</h2>
+        <p>
+          Write to <a href="mailto:michal@maxian.sk?subject=onetime%20consultation">michal@maxian.sk</a> with a few lines
+          about your team and what you want to achieve. Consultations are in Slovak or English. Terms by arrangement.
+        </p>
+        <p>Please do not put passwords or other secrets in that email.</p>
+      </section>
+
+      <p class="explainer-cta"><a class="button" href="mailto:michal@maxian.sk?subject=onetime%20consultation">Ask about a consultation</a></p>
+    </main>
+
+    <footer class="site-footer site-footer-plain">
+      <p>No accounts. Secrets are encrypted on your device. onetimepass.pages.dev, where secrets are created and opened, sets no cookies and keeps only daily totals without identifiers. This information site uses Google Analytics only if you accept. Your theme choice and this choice are saved in your browser.</p>
+      <p><a href="/">Share a secret</a> · <a href="/how-it-works">How it works</a> · <a href="/command-line">Command-line tool</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/consulting" aria-current="page">Consulting</a> · <a href="/privacy#abuse">Report abuse</a> · <a href="/privacy#cookies" data-cookie-settings>Cookie settings</a></p>
+    </footer>
+  </body>
+</html>
