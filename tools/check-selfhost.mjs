@@ -9,6 +9,7 @@ import { connect } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** Status code of `GET <target>` sent as-is over a plain socket. */
 function rawStatus(port, target) {
@@ -21,7 +22,7 @@ function rawStatus(port, target) {
   });
 }
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const server = join(root, "dist-server", "server.mjs");
 const siteDir = join(root, "dist-selfhost");
 const pagesDir = join(root, "dist");

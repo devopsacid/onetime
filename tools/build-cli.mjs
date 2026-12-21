@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { readProfileEnv } from "./site-profile.mjs";
 
@@ -10,8 +11,8 @@ const out = new URL(`../${site.outDir}/cli/`, import.meta.url);
 await mkdir(out, { recursive: true });
 
 await build({
-  entryPoints: [new URL("../cli/main.ts", import.meta.url).pathname],
-  outfile: new URL("onetime.mjs", out).pathname,
+  entryPoints: [fileURLToPath(new URL("../cli/main.ts", import.meta.url))],
+  outfile: fileURLToPath(new URL("onetime.mjs", out)),
   bundle: true,
   platform: "node",
   format: "esm",
