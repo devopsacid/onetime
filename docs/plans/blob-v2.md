@@ -1,6 +1,6 @@
 # ADR: blob format v2, length padding and optional passphrase (security plan items 5, 7, 9)
 
-Status: accepted by the owner on 2026-11-20 (passphrase yes; a wrong passphrase burns the secret; no check value in the link). Not implemented yet.
+Status: accepted by the owner on 2026-11-20 (passphrase yes; a wrong passphrase burns the secret; no check value in the link). Implemented and live: deploy 1 (readers) and deploy 2 (writers, passphrases) went out on 2026-11-20 (F1 `38a38e5`, F2 `af634c9`). Rollback floor: do not roll back below deploy 1 (F1) while v2 links may be unexpired.
 
 ## Recommendation
 
@@ -87,7 +87,7 @@ All HKDF calls: hash SHA-256, `salt` = empty (zero-length `ArrayBuffer`, which R
 
 ### 7. Web UI (`index.html`, `src/web/main.ts`)
 
-- Create view: a checkbox "Protect with a passphrase" reveals two `type="password"` fields ("Passphrase", "Repeat passphrase", `autocomplete="new-password"`) and the note: "Send the passphrase by a different channel than the link. The recipient gets one try: a wrong passphrase destroys the secret." Errors: too short/long, control characters, "The two passphrases differ."
+- Create view: a checkbox "Protect with a passphrase" reveals two `type="password"` fields ("Passphrase", "Repeat passphrase", `autocomplete="off"`; changed from `new-password` in `d5a9809`, because WebKit restored form state after Back) and the note: "Send the passphrase by a different channel than the link. The recipient gets one try: a wrong passphrase destroys the secret." Errors: too short/long, control characters, "The two passphrases differ."
 - Created view, when a passphrase was used: "This link needs the passphrase. Send it separately, not in the same message." Also add the existing-capability hint from plan item 9: "You can check whether it was opened: open the link yourself without pressing Reveal."
 - Open view for a `2p` link: heading "This secret is protected by a passphrase", one `type="password"` field (`autocomplete="off"`), warning: "You get one try. If the passphrase is wrong, the secret is destroyed and the sender has to send a new link." Reveal is enabled once the entry passes `validatePassphrase`. On click: derive `K_aes` (button text "Preparing…"), then `revealSecret`, then decrypt.
 - Decrypt failure on a `2p` link: gone view "Wrong passphrase, or the link was changed", text "The secret has been deleted. Ask the sender for a new link." Non-passphrase failures keep today's text.

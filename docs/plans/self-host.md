@@ -1,7 +1,7 @@
 # Plan: self-hosting onetime outside Cloudflare
 
-Status: draft for the owner, 2026-11-19. Base: `main` at 70054d8. Author: architect.
-Nothing here has been implemented yet. Statements marked "verified" were checked on this machine or in the cited docs on 2026-11-19.
+Status: implemented and merged (2026-11-19; later extended with file limits, Helm, Ansible and Terraform, see `docs/self-hosting.md` and the `deploy-*.md` files). Base: `main` at 70054d8. Author: architect.
+The text below is the original plan; the Deviations sections at the end record what changed. Statements marked "verified" were checked on this machine or in the cited docs on 2026-11-19.
 
 ## 1. Goal and non-goals
 

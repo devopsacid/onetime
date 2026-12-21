@@ -1,6 +1,6 @@
 # ADR: info pages on their own origin (security plan item 8)
 
-Status: accepted by the owner on 2026-11-20 (separate Pages project, no custom domain). Implemented on branch `sec/info-split` (not deployed, no Cloudflare resource created yet). See "Deviations" at the end.
+Status: accepted by the owner on 2026-11-20 (separate Pages project, no custom domain). Implemented, merged and live: the Pages project `onetimepass-info` exists and the info site is deployed first in every release (2026-11-20). See "Deviations" at the end.
 Supersedes: the "Recommended" bullet of item 8 in `docs/plans/security-hardening.md`. Item 7 (custom domain, WAF) is dropped for now, see `docs/plans/near-full-ttl.md`.
 
 ## Recommendation

@@ -11,7 +11,7 @@ Share a password, token, other secret or small file with a link that works once.
 
 The page can also generate passwords, random tokens (hex or base64url) and UUIDs, all in the browser.
 
-What the server holds: the encrypted blob and its expiry time, until first read, or until the first API request after expiry. The blob shows its format, whether a passphrase is needed, whether it is a file, and its size class; never a file's name, type or contents. No plaintext, keys, passphrases, IP addresses, accounts, cookies or request logs. The page where secrets are created and opened loads nothing from other sites and sets no cookies; the app counts only daily totals (page loads; secrets created, revealed or gone by kind) in Cloudflare Workers Analytics Engine, with no identifiers, kept for 3 months ([docs/plans/usage-counters.md](docs/plans/usage-counters.md)). Self-hosted servers count nothing. The information pages (how it works, privacy, terms, consulting) live on a separate site, `https://onetimepass-info.pages.dev`, which is its own entry on the Public Suffix List and so a different origin and site from the app. Only that site uses Google Analytics 4, and only after an explicit Accept in a consent banner (see its privacy page). The app origin (`https://onetimepass.pages.dev`) serves no Google code on any path: one strict CSP in `public/_headers` covers every path, and the old `/how-it-works` and `/privacy` URLs there redirect (301) to the info site. Each site keeps only its own theme choice in local storage; the consent record exists on the info site only.
+What the server holds: the encrypted blob and its expiry time, until first read, or until the first API request after expiry. The blob shows its format, whether a passphrase is needed, whether it is a file, and its size class; never a file's name, type or contents. No plaintext, keys, passphrases, IP addresses, accounts, cookies or request logs. The page where secrets are created and opened loads nothing from other sites and sets no cookies; the app counts only daily totals (page loads; secrets created, revealed or gone by kind) in Cloudflare Workers Analytics Engine, with no identifiers, kept for 3 months ([docs/plans/usage-counters.md](docs/plans/usage-counters.md)). Self-hosted servers count nothing. The information pages (how it works, privacy, terms, consulting) live on a separate site, `https://onetimepass-info.pages.dev`, which is its own entry on the Public Suffix List and so a different origin and site from the app. Only that site uses Google Analytics 4, and only after an explicit Accept in a consent banner (see its privacy page). The app origin (`https://onetimepass.pages.dev`) serves no Google code on any path: one strict CSP in `public/_headers` covers every path, and the `/how-it-works`, `/privacy`, `/terms` and `/consulting` URLs there redirect (301) to the info site. Each site keeps only its own theme choice in local storage; the consent record exists on the info site only.
 
 The reveal is one atomic SQL statement (`DELETE ... RETURNING`), so of many simultaneous attempts exactly one gets the blob.
 
@@ -95,7 +95,9 @@ Security notes:
 | Path | What |
 |---|---|
 | `index.html`, `src/web/` | The page: encryption, generator, UI (vanilla TypeScript, built by Vite) |
-| `privacy.html` | Privacy page (built into `dist-info/`, the info site): controller, what is stored, the app's daily totals, Google Analytics on the info site only after consent, cookies |
+| `privacy.html` | Privacy page (built into `dist-info/`, the info site): controller, what is stored, the app's daily totals, the `#abuse` contact point and notice rules (DSA), Google Analytics on the info site only after consent, cookies |
+| `terms.html` | Terms of use (info site; DSA): forbidden content, no reading or monitoring, moderation by id without notice or appeal, limits, availability |
+| `docs/abuse-runbook.md` | How the operator handles abuse notices and authority orders (internal; deletes by id only with `tools/burn-id.mjs`) |
 | `command-line.html` | Install and usage of the command-line client (app site; Vite entry, script `src/web/page.ts`, no analytics) |
 | `how-it-works.html` | The detailed explanation of how secrets are stored (built into `dist-info/`, the info site; Vite entry, script `src/web/info.ts`; `src/web/page.ts` serves 404.html and command-line.html) |
 | `consulting.html` | The owner's consultations offer (info site only, script `src/web/info.ts`; linked from the header nav and footers of the Pages sites; never built into self-host sites; the app answers `/consulting` with a 301 to the info site) |
@@ -111,8 +113,8 @@ Security notes:
 | `tools/site-profile*.mjs`, `tools/deploy-info.mjs` | The three builds (app `dist/`, info `dist-info/`, self-host `dist-selfhost/`) and the info site deploy script |
 | `cli/`, `tools/build-cli.mjs` | The `onetime` command line tool (bundled by esbuild into `dist/cli/onetime.mjs`, served at `/cli/onetime.mjs`) |
 | `server/`, `tools/build-server.mjs` | Self-hosted Node server (HTTP, static files, SQLite store), bundled into `dist-server/server.mjs` by `pnpm build:selfhost` |
-| `Dockerfile`, `compose.yaml`, `deploy/` | Self-hosting: Docker image, Compose file, systemd unit, Caddy and nginx examples |
-| `docs/self-hosting.md` | Self-hosting guide for operators |
+| `Dockerfile`, `compose.yaml`, `deploy/` | Self-hosting: Docker image, Compose file, systemd unit, Caddy and nginx examples, Helm chart, Ansible role, Terraform modules |
+| `docs/self-hosting.md`, `docs/deploy-*.md` | Self-hosting guide for operators; Helm, Ansible, Terraform and architecture notes |
 | `test/` | Vitest tests: the Cloudflare side runs inside the Workers runtime, `test/node/` runs in Node |
 
 API: `GET /api/limits` → `{ "maxFileBytes": 262144, "maxFileTtl": 3600, "maxTextBytes": 16384 }` (the file size in bytes, 0 when files are off, the longest life of a file in seconds, and the text size; hosted values here, a self-hosted server answers its settings; `no-store`); `POST /api/secrets?ttl=<seconds>` (body: blob, at most 262,562 bytes on the hosted service; blobs over 16,418 bytes may last at most `maxFileTtl` seconds (1 hour hosted), otherwise `409` with `maxTtl: 3600`) → `{ id }`; `GET /api/secrets/<id>` → exists or 404; `POST /api/secrets/<id>/reveal` → blob, then deleted; `PUT /api/secrets/<id>?ttl=<seconds>` stores a short secret under an id the client derived from its code (below). Optional, for the usage totals only: `kind=text|text-pass|file|file-pass` on create and reveal (anything else, or none, counts as `unknown`; it never causes an error or changes the answer), and `view=app` on `GET /api/limits`, which counts one page load when the browser sends `Sec-Fetch-Site: same-origin`. The hosted service counts `create` only on 201, `reveal` when the secret was handed over and `gone` when a reveal found nothing.
@@ -172,7 +174,9 @@ The public address is set at build time, so you build your own image. To try it 
 ONETIME_ORIGIN=http://localhost:8080 docker compose up -d --build
 ```
 
-[docs/self-hosting.md](docs/self-hosting.md) covers Docker Compose, plain Docker, systemd, Caddy and nginx, cloud VMs, backups and troubleshooting. Managed container platforms are not supported yet.
+[docs/self-hosting.md](docs/self-hosting.md) covers Docker Compose, plain Docker, systemd, Caddy and nginx, cloud VMs, backups and troubleshooting. Managed container platforms are not supported yet. The file limit is a variable in the deploy code (Helm `config.maxFileBytes`/`config.maxFileTtl`, Ansible `onetime_max_file_bytes`/`onetime_max_file_ttl`, Terraform `max_file_bytes`/`max_file_ttl`; defaults 262144 and 3600); proxy body limits and timeouts are derived from it (300 KiB and 80 s by default). See `docs/deploy-architecture.md`.
+
+Reports of abusive content go to the contact point on the privacy page (`#abuse`); the terms page describes how they are handled.
 
 ## License
 

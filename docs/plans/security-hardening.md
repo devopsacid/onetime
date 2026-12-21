@@ -1,7 +1,7 @@
 # Security hardening plan
 
 Source: security audit of `main` at `47bf8ac` (2026-11-20, code read, no penetration test).
-Status: proposed. Nothing here is implemented yet. Items marked **owner** need a decision or a dashboard action first.
+Status (2026-11-20; items 10 and 11 re-checked 2026-12-21, unchanged): phase 1 items 1-6, the info-origin split (item 8), blob v2 with the passphrase (item 9), the e2e suite (item 10; `pnpm e2e`, not in CI yet) and the attested-release workflow (item 11; never run on GitHub yet) are done and live (item 11 is in the repo only). Item 7 (custom domain + WAF) is open. Owner items still open are listed at the end. Items marked **owner** need a decision or a dashboard action first.
 
 ## Findings and fixes
 
@@ -15,6 +15,8 @@ Status: proposed. Nothing here is implemented yet. Items marked **owner** need a
 | 6 | D1 Time Travel keeps deleted blobs for days | Low | Exact wording on the pages; no technical fix on D1 | 1 |
 | 7 | Hardening gaps (API headers, Permissions-Policy, no blob version, length leak, no connection limit) | Low | Headers, blob v2 with version byte and padding, `maxConnections` | 1, 3 |
 | 8 | No browser e2e, bfcache unproven, CLI untested on Windows/macOS, no independent review | Assurance | Playwright e2e in the repo, OS matrix in CI, external review | 1, 3, owner |
+
+Per-item state: items 1-6 done; 7 open (owner: custom domain); 8 done (`docs/plans/info-origin-split.md`); 9 done (`docs/plans/blob-v2.md`); 10 done, not in CI yet; 11 done, workflow never run on GitHub yet.
 
 ## Phase 1: no owner decisions needed (one branch per item, `code-reviewer` before each merge)
 
@@ -71,6 +73,18 @@ Status: proposed. Nothing here is implemented yet. Items marked **owner** need a
 8. Approve deleting old Pages deployments after security fixes ship.
 9. Decide whether to commission an independent review (the site must keep saying "not audited" until then).
 10. Approve each remote D1 migration and each production deploy, as before.
+
+## Owner items still open (2026-11-20)
+
+- GA stream URL changed to the info origin (action 4).
+- Hardware-key 2FA on Cloudflare and GitHub, and the scoped expiring deploy token (action 2).
+- GitHub repository settings (action 5).
+- Confirm that Functions logs and Logpush are off (action 1).
+- Independent review (action 9).
+- Delete old Pages deployments (action 8).
+- Custom domain (action 3; item 7 stays open without it).
+- DSA legal check of the terms wording, and verify the Digital Services Coordinator and emergency numbers in `docs/abuse-runbook.md`.
+- Decided and done: analytics on a separate origin (4), passphrase and typo trade-off (7: a wrong passphrase burns the secret).
 
 ## Not fixable by code
 
