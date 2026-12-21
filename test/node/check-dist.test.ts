@@ -531,6 +531,12 @@ describe("check-dist rules per profile", () => {
         rmSync(dir, { recursive: true });
       }
     });
+    it("selfhost: unrelated words such as consultant or consulted do not trip the consulting ban", () => {
+      const dir = fixture(tmp.path, "selfhost");
+      put(dir, "404.html", page(ORIGIN, "<p>Ask a consultant; we consulted the docs. Consultation notes stay offline.</p>"));
+      const r = check(dir);
+      expect(r.code, r.out).toBe(0);
+    });
   });
 
   describe("4: root-relative links", () => {

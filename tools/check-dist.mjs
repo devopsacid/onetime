@@ -504,7 +504,8 @@ if (selfhost) {
     const mail = OWNER_MAIL.exec(text);
     if (mail) problems.push(`${rel}:${lineOf(text, mail.index)}: the owner's address in a self-host build`);
     if (text.includes("onetimepass-info")) problems.push(`${rel}: onetimepass-info in a self-host build`);
-    const consult = /consult/i.exec(text);
+    // Whole word or the /consulting path only, so words such as "consultant" do not trip it.
+    const consult = /\bconsulting\b|\/consulting/i.exec(text);
     if (consult) problems.push(`${rel}:${lineOf(text, consult.index)}: consulting (the owner's offer, info site only) in a self-host build`);
     if (!inCli && text.includes("onetimepass.pages.dev")) problems.push(`${rel}: onetimepass.pages.dev outside cli/ in a self-host build`);
   }
