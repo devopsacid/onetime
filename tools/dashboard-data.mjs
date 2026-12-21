@@ -6,8 +6,7 @@
 //
 // Every source is optional: a missing variable or a failed request makes that section `{ available: false, reason }`.
 // Tokens and the key file path come from the environment only; a token-like argument is refused.
-import { writeFileSync, renameSync, rmSync } from "node:fs";
-import { collect, introspect, parseArgs } from "./dashboard-core.mjs";
+import { collect, introspect, parseArgs, writeSnapshot } from "./dashboard-core.mjs";
 import { StatsError } from "./stats-core.mjs";
 
 try {
@@ -16,13 +15,7 @@ try {
   if (out === null) process.stdout.write(text);
   else {
     // A fresh 0600 file renamed over the target: the mode of an existing file is never kept and no 0644 window exists.
-    const fresh = `${out}.${process.pid}.tmp`;
-    try {
-      writeFileSync(fresh, text, { mode: 0o600, flag: "wx" });
-      renameSync(fresh, out);
-    } finally {
-      rmSync(fresh, { force: true });
-    }
+    writeSnapshot(out, text);
   }
 } catch (error) {
   if (error instanceof StatsError) {

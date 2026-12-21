@@ -2,7 +2,8 @@
 // reply parsers, derived metrics and the one snapshot. No dependencies. Tokens and the key file come from the
 // environment only and never appear in a message. The entry point is tools/dashboard-data.mjs. Not shipped in any dist.
 import { createSign } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { fetchStats, MAX_DAYS, readCapped, StatsError } from "./stats-core.mjs";
 
 export const DEFAULT_DAYS = 14;
@@ -104,12 +105,12 @@ async function cfGraphql(env, query, doFetch) {
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      throw new DashboardError(`Cloudflare answered HTTP ${response.status}`);
+      throw new DashboardError(`Cloudflare answered HTTP ${response.status}`, 5, "transport");
     }
     text = await readCapped(response);
   } catch (error) {
     if (error instanceof StatsError) throw error;
-    throw new DashboardError("could not reach Cloudflare");
+    throw new DashboardError("could not reach Cloudflare", 5, "transport");
   }
   let body;
   try {
@@ -268,7 +269,9 @@ const TYPE_NAME = /^[A-Za-z0-9_]{1,200}$/;
 /** Name of the object type behind NON_NULL/LIST wrappers; null for scalars, enums, unnamed or oddly named types. */
 const baseType = (type) => {
   let t = type;
-  for (let i = 0; i < 8 && t && typeof t === "object" && t.name == null; i++) t = t.ofType;
+  // Wrappers are NON_NULL / LIST; Cloudflare gives them name "" (others give null).
+  const wrapper = (x) => x.kind === "NON_NULL" || x.kind === "LIST" || x.name == null || x.name === "";
+  for (let i = 0; i < 8 && t && typeof t === "object" && wrapper(t); i++) t = t.ofType;
   if (!t || typeof t.name !== "string" || !TYPE_NAME.test(t.name)) return null;
   return t.kind === "SCALAR" || t.kind === "ENUM" ? null : t.name;
 };
@@ -280,7 +283,7 @@ export async function introspect({ env, fetch: doFetch = fetch }) {
     if (typeof typeName !== "string" || !TYPE_NAME.test(typeName)) throw new DashboardError("unexpected type name");
     const data = await cfGraphql(env, `{ __type(name: "${typeName}") { fields { name type { ${TYPE_REF} } } } }`, doFetch);
     const fields = data?.__type?.fields;
-    if (!Array.isArray(fields)) throw new DashboardError("introspection is not allowed for this token");
+    if (!Array.isArray(fields)) throw new DashboardError("introspection is not allowed for this token", 5, "notfound");
     return fields.filter((f) => typeof f?.name === "string" && /^[A-Za-z0-9_]{1,80}$/.test(f.name));
   };
   const schema = await cfGraphql(env, `{ __schema { queryType { fields { name type { ${TYPE_REF} } } } } }`, doFetch);
@@ -303,12 +306,39 @@ export async function introspect({ env, fetch: doFetch = fetch }) {
           entry[f.name] = (await fieldsOf(inner)).map((x) => x.name);
         } catch (error) {
           if (!(error instanceof DashboardError)) throw error; // one unreadable sub-type must not hide the others
+          (entry.errors ??= []).push(f.name); // names only, never the reply
+          if (error.kind !== "notfound") result.incomplete = true;
         }
       }
     }
     result[dataset.name] = entry;
   }
   return result;
+}
+
+/** Writes `text` to `out` through a fresh 0600 temp file renamed over it. Only a temp file this call created is ever removed. */
+export function writeSnapshot(out, text, suffix = () => randomBytes(8).toString("hex")) {
+  const fresh = `${out}.${suffix()}.tmp`;
+  let fd;
+  try {
+    fd = openSync(fresh, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  } catch {
+    throw new DashboardError("could not create the temporary output file (it may already exist)");
+  }
+  try {
+    const data = Buffer.from(text);
+    let written = 0;
+    while (written < data.length) written += writeSync(fd, data, written);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(fresh, out);
+  } catch {
+    if (fd !== undefined) closeSync(fd);
+    try {
+      unlinkSync(fresh);
+    } catch {}
+    throw new DashboardError("could not write the output file");
+  }
 }
 
 // ---- Google Analytics Data API ---------------------------------------------------------------------------------
