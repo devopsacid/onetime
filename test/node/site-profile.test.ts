@@ -188,7 +188,14 @@ describe("real pages", () => {
       const mine = navOf(transformHtml(source, { ...OPTS, profile: "selfhost" }));
       expect(mine, page).toContain("How it works</a>");
       expect(mine, page).not.toMatch(/consult/i);
+      // The theme toggle is a control, not navigation: it sits in the header after the nav, so it can keep the brand row on phones.
+      expect(nav, page).not.toContain("theme-toggle");
+      expect(source, page).toMatch(/<\/nav>\s*<button type="button" id="theme-toggle"[\s\S]*?<\/button>\s*<\/header>/);
     }
+  });
+  it("404.html in the app build links Consulting in the header nav to the info origin", () => {
+    const app = transformHtml(readFileSync(join(ROOT, "404.html"), "utf8"), { ...OPTS, profile: "onetimepass" });
+    expect(navOf(app)).toMatch(new RegExp(`How it works</a>\\s*<a href="${INFO_ORIGIN}/consulting">Consulting</a>`));
   });
   it("consulting.html: the header marks Consulting as the current page and links the public repo and self-hosting guide", () => {
     const info = transformHtml(readFileSync(join(ROOT, "consulting.html"), "utf8"), { ...OPTS, profile: "info" });
